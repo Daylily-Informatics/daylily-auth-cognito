@@ -98,7 +98,7 @@ def test_verify_token_with_jwks_uses_cache_and_expected_issuer() -> None:
             return {"kid": "kid-1"}
 
         @staticmethod
-        def decode(token: str, *, key, algorithms, options, issuer):
+        def decode(token: str, *, key, algorithms, options, issuer, audience, access_token):
             captured.update(
                 {
                     "token": token,
@@ -106,6 +106,8 @@ def test_verify_token_with_jwks_uses_cache_and_expected_issuer() -> None:
                     "algorithms": algorithms,
                     "options": options,
                     "issuer": issuer,
+                    "audience": audience,
+                    "access_token": access_token,
                 }
             )
             return {"sub": "user-123", "client_id": "client-123"}
@@ -114,12 +116,16 @@ def test_verify_token_with_jwks_uses_cache_and_expected_issuer() -> None:
     cache.get_key.return_value = {"kid": "kid-1", "pem": "fake"}
 
     with mock.patch.dict(sys.modules, {"jose": SimpleNamespace(jwt=FakeJwt, JWTError=ValueError)}):
-        claims = verify_token_with_jwks("token-123", "us-west-2", "pool-123", cache=cache)
+        claims = verify_token_with_jwks(
+            "token-123", "us-west-2", "pool-123", cache=cache, audience="client-123", access_token="paired-token"
+        )
 
     assert claims["sub"] == "user-123"
     cache.get_key.assert_called_once_with("kid-1")
     assert captured["issuer"] == "https://cognito-idp.us-west-2.amazonaws.com/pool-123"
     assert captured["algorithms"] == ["RS256"]
+    assert captured["audience"] == "client-123"
+    assert captured["access_token"] == "paired-token"
 
 
 def test_verify_token_with_jwks_requires_kid_header() -> None:

@@ -83,6 +83,8 @@ def test_add_app_creates_client_and_reports_duplicate_error(monkeypatch: pytest.
         oauth_flows="code,refresh_token",
         scopes="openid,email",
         idps="COGNITO,Google",
+        read_attributes=None,
+        explicit_auth_flows=None,
         set_default=True,
     )
 
@@ -113,6 +115,9 @@ def test_add_app_creates_client_and_reports_duplicate_error(monkeypatch: pytest.
             oauth_flows="code",
             scopes="openid,email,profile",
             idps="COGNITO",
+            read_attributes=None,
+            explicit_auth_flows=None,
+            set_default=False,
         )
 
     assert exc_info.value.exit_code == 1
@@ -186,7 +191,9 @@ def test_edit_and_remove_app_validate_and_delegate(monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(typer, "confirm", lambda prompt: False)
 
     with pytest.raises(typer.Exit) as exc_info:
-        apps_plugin.edit_app(pool_name="ursa-users", app_name=None, client_id=None)
+        apps_plugin.edit_app(
+            pool_name="ursa-users", app_name=None, client_id=None, read_attributes=None, explicit_auth_flows=None
+        )
     assert exc_info.value.exit_code == 1
     assert "Provide one of: --app-name or --client-id" in messages[-1]
 
@@ -202,6 +209,8 @@ def test_edit_and_remove_app_validate_and_delegate(monkeypatch: pytest.MonkeyPat
         oauth_flows="code,refresh_token",
         scopes="openid,email",
         idps="COGNITO,Google",
+        read_attributes=None,
+        explicit_auth_flows=None,
         set_default=True,
     )
     assert update_calls[0]["overrides"]["ClientName"] == "web-client-v2"
