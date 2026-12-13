@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.0
+
+* Choose the session backend at startup. `Sessions(store=...)` keeps the 3.0 server-side contract. `SignedCookieSessions(...)` signs a minimal, readable identity and bounds renewal by the original sign-in time. Both require live authorization.
+* Both backends support direct login and broker handoffs. Direct login still requires a one-use transaction store. Grant references, renewable provider flows and individual session revocation require the server-side backend.
+* Signed-cookie logout clears this browser only. Previously copied cookies can remain usable. The 3.1 reader rejects 2.x cookies. See the [migration guide](MIGRATING_TO_3_0_0.md).
+
+* The `cli` extra now pins `cli-core-yo==3.0.1` to correct how `daycog` handles requests for JSON output on commands that do not support it.
+
 ## 3.0.0
 
 * Split core verification and sessions from the web, admin and CLI dependencies. Python 3.12 or newer is required.

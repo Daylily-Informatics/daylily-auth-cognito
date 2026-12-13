@@ -4,7 +4,8 @@
 | --- | --- |
 | Upgrade a service | [Breaking changes and replacements](../MIGRATING_TO_3_0_0.md) |
 | Verify user access, application access or identity | [Verification](verification.md) |
-| Integrate a provider, broker, shared store or credential handler | [Sessions and browser login](browser.md) |
+| Choose a server-side store or signed cookies | [Backend comparison and constructors](browser.md#select-the-backend) |
+| Integrate a provider, broker or credential handler | [Sessions and browser login](browser.md) |
 | Provision users and clients or configure daycog | [Administrator guide](operators.md) |
 
 ## Example application components
@@ -13,4 +14,4 @@
 
 [Routes](examples/routes.py) wires a service-supplied account resolver, authorization policy and request protections into a FastAPI app. The examples live in this repository. The installed library never selects an example store automatically.
 
-The [signed flow fixture](../tests/test_web_session.py) illustrates verification, protected renewal, browser binding, a second worker and revocation. Fixture source alone does not establish an application’s deployment behavior.
+The [direct login fixture](../tests/test_web_session.py) shows both session backends with verified provider tokens, browser binding and a second worker. The [signed-cookie fixture](../tests/test_signed_cookie_sessions.py) illustrates key separation, a renewal deadline and the difference between clearing a cookie and revoking a session.

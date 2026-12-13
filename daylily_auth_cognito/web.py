@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from .browser import Login
 from .errors import AccessDenied, AuthError, InvalidCredentials, Unavailable
 from .runtime import VerifiedAccess, VerifiedMachine
-from .sessions import Session, Sessions, Subject
+from .sessions import _COOKIE_LIMIT, Session, Sessions, SignedCookieSessions, Subject
 
 
 def auth_error(request: Request, exc: AuthError) -> JSONResponse:
@@ -53,28 +53,46 @@ def bearer_dependency[T: (VerifiedAccess, VerifiedMachine)](
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class Browser:
-    sessions: Sessions
+    """Select exactly one session backend at application startup."""
+
+    sessions: Sessions | SignedCookieSessions
     cookie: str
 
     def __post_init__(self) -> None:
+        if not isinstance(self.sessions, (Sessions, SignedCookieSessions)):
+            raise TypeError("Select Sessions with a store or SignedCookieSessions with a signing key")
         if not re.fullmatch(r"__Host-[a-zA-Z0-9_-]+", self.cookie):
             raise ValueError("Select a service-specific __Host- cookie name")
+
+    def _check_login(self, login: Login) -> None:
+        if isinstance(self.sessions, SignedCookieSessions) and login.credential_handler is not None:
+            raise ValueError("A renewable provider login requires server-side sessions")
+
+    def _revoke_stored_session(self, request: Request) -> None:
+        if isinstance(self.sessions, Sessions):
+            handle = request.cookies.get(self.cookie)
+            if handle:
+                self.sessions.logout(handle)
 
     def _transaction_cookie(self, state: str) -> str:
         return self.cookie + "." + hashlib.sha256(state.encode()).hexdigest()
 
     @staticmethod
     def _set(response: Response, name: str, value: str, seconds: int) -> None:
+        if len(name) + 1 + len(value) > _COOKIE_LIMIT:
+            raise ValueError("Session cookie name and value exceed the cookie size limit")
         response.set_cookie(name, value, max_age=seconds, path="/", secure=True, httponly=True, samesite="lax")
         response.headers["Cache-Control"] = "no-store"
 
     def start(self, login: Login, *, return_path: str) -> RedirectResponse:
+        self._check_login(login)
         pending = login.start(return_path=return_path)
         response = RedirectResponse(pending.url, status_code=303)
         self._set(response, self._transaction_cookie(pending.state), pending.binding, login.lifetime)
         return response
 
     def finish(self, request: Request, login: Login) -> RedirectResponse:
+        self._check_login(login)
         if str(request.url).partition("?")[0] != login.callback_url.partition("?")[0]:
             raise InvalidCredentials("Wrong callback origin or path")
         state = request.query_params.get("state", "")
@@ -92,9 +110,7 @@ class Browser:
         self, request: Request, response: Response, identity: Subject, *, grant_reference: str | None = None,
     ) -> None:
         """Call after the application has authenticated the broker handoff or direct login."""
-        previous = request.cookies.get(self.cookie)
-        if previous:
-            self.sessions.logout(previous)
+        self._revoke_stored_session(request)
         handle = self.sessions.create(identity, grant_reference=grant_reference)
         self._set(response, self.cookie, handle, self.sessions.lifetime)
 
@@ -102,12 +118,11 @@ class Browser:
         return self.sessions.load(request.cookies.get(self.cookie, ""))
 
     def renew(self, request: Request, response: Response) -> None:
-        handle = self.sessions.renew(request.cookies.get(self.cookie, ""))
-        self._set(response, self.cookie, handle, self.sessions.lifetime)
+        handle, seconds = self.sessions.renew_cookie(request.cookies.get(self.cookie, ""))
+        self._set(response, self.cookie, handle, seconds)
 
     def logout(self, request: Request, response: Response) -> None:
-        handle = request.cookies.get(self.cookie)
-        if handle:
-            self.sessions.logout(handle)
+        """Clear this browser. Only the server-side backend can revoke other copies."""
+        self._revoke_stored_session(request)
         response.delete_cookie(self.cookie, secure=True, httponly=True, samesite="lax")
         response.headers["Cache-Control"] = "no-store"

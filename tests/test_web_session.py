@@ -1,5 +1,6 @@
 """Direct sign-in across two workers with a real signed token pair."""
 
+import secrets
 from dataclasses import replace
 from urllib.parse import parse_qs, urlsplit
 
@@ -9,12 +10,13 @@ from fastapi.testclient import TestClient
 
 from daylily_auth_cognito.browser import Cognito, Login
 from daylily_auth_cognito.errors import AuthError, InvalidCredentials, Unavailable
-from daylily_auth_cognito.sessions import Sessions, Subject
+from daylily_auth_cognito.sessions import Sessions, SignedCookieSessions, Subject
 from daylily_auth_cognito.web import Browser, auth_error
 from docs.examples.stores import Store
 
 
-def test_verified_sign_in_and_revocation(signed, monkeypatch, tmp_path):
+@pytest.mark.parametrize("storage", ["server", "signed_cookie"])
+def test_verified_sign_in_and_revocation(signed, monkeypatch, tmp_path, storage):
     verifier, issue = signed
     first = Store(tmp_path / "data.db")
     other = Store(tmp_path / "data.db")
@@ -31,7 +33,19 @@ def test_verified_sign_in_and_revocation(signed, monkeypatch, tmp_path):
         transactions=first, lifetime=120, scopes=("openid", "email"),
         resolve=lambda verified: Subject(verified.issuer, verified.subject), credential_handler=retain,
     )
-    sessions = Sessions(store=first, lifetime=900, authorize=lambda row: row.grant_reference in grants)
+    if storage == "server":
+        sessions = Sessions(store=first, lifetime=900, authorize=lambda row: row.grant_reference in grants)
+    else:
+        sessions = SignedCookieSessions(
+            signing_key=secrets.token_bytes(32), scope="staff", lifetime=900,
+            absolute_lifetime=1800, authorize=lambda row: row.identity.subject == "person",
+        )
+        incompatible = Browser(sessions=sessions, cookie="__Host-example")
+        with pytest.raises(ValueError, match="server-side"):
+            incompatible.start(login, return_path="/account")
+        with pytest.raises(ValueError, match="server-side"):
+            incompatible.finish(Request({"type": "http"}), login)
+        login = replace(login, credential_handler=None)
     web = Browser(sessions=sessions, cookie="__Host-example")
     app = FastAPI()
     app.add_exception_handler(AuthError, auth_error)
@@ -60,13 +74,18 @@ def test_verified_sign_in_and_revocation(signed, monkeypatch, tmp_path):
     args = {"code": "code", "state": params["state"][0]}
     completed = browser.get("/callback", params=args)
     assert completed.headers["location"] == "/account"
-    assert grants["reference"].refresh_token == "private"
     handle = browser.cookies[web.cookie]
+    assert browser.get("/callback", params=args).status_code == 401
+    if storage == "signed_cookie":
+        assert not grants
+        record = replace(sessions).load(handle)
+        assert record.identity.subject == "person" and record.grant_reference is None
+        return
+    assert grants["reference"].refresh_token == "private"
     worker = replace(sessions, store=other)
     record = worker.load(handle)
     assert record.identity.subject == "person" and record.grant_reference == "reference"
     assert "private" not in repr(record)
-    assert browser.get("/callback", params=args).status_code == 401
     renewed = worker.renew(handle)
     with pytest.raises(InvalidCredentials):
         sessions.load(handle)
