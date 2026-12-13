@@ -13,7 +13,7 @@ from urllib.parse import unquote, urlsplit
 
 from ..errors import AccessDenied, AuthError, InvalidCredentials, Unavailable
 from ..runtime import VerifiedIdentity
-from ..sessions import Subject, _store_call
+from ..sessions import SessionContext, SessionProfile, Subject, _store_call
 from .google import Google
 from .oauth import Cognito, _https_url
 
@@ -60,6 +60,8 @@ class CompletedLogin:
     subject: Subject
     return_path: str
     grant_reference: str | None = field(repr=False)
+    context: SessionContext = field(default_factory=dict, repr=False, hash=False)
+    valid_until: int | None = None
 
 
 def _transaction_key(state: str, binding: str) -> str:
@@ -93,7 +95,7 @@ class Login:
     transactions: TransactionStore
     lifetime: int
     scopes: tuple[str, ...]
-    resolve: Callable[[VerifiedIdentity], Subject] = field(repr=False)
+    resolve: Callable[[VerifiedIdentity], Subject | SessionProfile] = field(repr=False)
     credential_handler: Callable[[VerifiedIdentity, Subject, Credentials], str] | None = field(
         default=None,
         repr=False,
@@ -170,24 +172,30 @@ class Login:
             self.resolve,
             self.credential_handler,
         )
-        return CompletedLogin(accepted.subject, txn.return_path, accepted.grant_reference)
+        return CompletedLogin(
+            accepted.subject, txn.return_path, accepted.grant_reference, accepted.context, accepted.valid_until
+        )
 
 
 @dataclass(frozen=True, slots=True)
 class AcceptedIdentity:
     subject: Subject
     grant_reference: str | None = field(repr=False)
+    context: SessionContext = field(default_factory=dict, repr=False, hash=False)
+    valid_until: int | None = None
 
 
 def _accept(
     identity: VerifiedIdentity,
     tokens: dict,
     provider: tuple[str, ...],
-    resolve: Callable[[VerifiedIdentity], Subject],
+    resolve: Callable[[VerifiedIdentity], Subject | SessionProfile],
     credential_handler: Callable[[VerifiedIdentity, Subject, Credentials], str] | None,
 ) -> AcceptedIdentity:
     access, raw_id = tokens["access_token"], tokens["id_token"]
-    subject = resolve(identity)
+    resolved = resolve(identity)
+    profile = resolved if isinstance(resolved, SessionProfile) else SessionProfile(resolved)
+    subject = profile.subject
     if not isinstance(subject, Subject):
         raise AccessDenied("No local subject")
     reference = None
@@ -204,4 +212,4 @@ def _accept(
             raise Unavailable("Credential storage unavailable") from None
         if not isinstance(reference, str) or not reference.strip() or reference in (access, raw_id, refresh):
             raise Unavailable("Credential handler must return an opaque grant reference")
-    return AcceptedIdentity(subject, reference)
+    return AcceptedIdentity(subject, reference, profile.context, profile.valid_until)

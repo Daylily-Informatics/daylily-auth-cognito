@@ -1,6 +1,7 @@
 """Direct sign-in across two workers with a real signed token pair."""
 
 import secrets
+import time
 from dataclasses import replace
 from urllib.parse import parse_qs, urlsplit
 
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from daylily_auth_cognito.browser import Cognito, Login
 from daylily_auth_cognito.errors import AuthError, InvalidCredentials, Unavailable
-from daylily_auth_cognito.sessions import Sessions, SignedCookieSessions, Subject
+from daylily_auth_cognito.sessions import SessionProfile, Sessions, SignedCookieSessions, Subject
 from daylily_auth_cognito.web import Browser, auth_error
 from docs.examples.stores import Store
 
@@ -41,11 +42,14 @@ def test_verified_sign_in_and_revocation(signed, monkeypatch, tmp_path, storage)
     if storage == "server":
         sessions = Sessions(store=first, lifetime=900, authorize=lambda row: row.grant_reference in grants)
     else:
+        deadline = int(time.time()) + 450
+        profile_data = {"roles": ["reviewer"], "app_context": {"tenant_id": "tenant"}}
         sessions = SignedCookieSessions(
             signing_key=secrets.token_bytes(32),
             scope="staff",
             lifetime=900,
             absolute_lifetime=1800,
+            context_fields=frozenset(profile_data),
             authorize=lambda row: row.identity.subject == "person",
         )
         incompatible = Browser(sessions=sessions, cookie="__Host-example")
@@ -53,7 +57,15 @@ def test_verified_sign_in_and_revocation(signed, monkeypatch, tmp_path, storage)
             incompatible.start(login, return_path="/account")
         with pytest.raises(ValueError, match="server-side"):
             incompatible.finish(Request({"type": "http"}), login)
-        login = replace(login, credential_handler=None)
+        login = replace(
+            login,
+            credential_handler=None,
+            resolve=lambda verified: SessionProfile(
+                Subject(verified.issuer, verified.subject),
+                context=profile_data,
+                valid_until=deadline,
+            ),
+        )
     web = Browser(sessions=sessions, cookie="__Host-example")
     app = FastAPI()
     app.add_exception_handler(AuthError, auth_error)
@@ -88,6 +100,8 @@ def test_verified_sign_in_and_revocation(signed, monkeypatch, tmp_path, storage)
         assert not grants
         record = replace(sessions).load(handle)
         assert record.identity.subject == "person" and record.grant_reference is None
+        assert record.context == profile_data
+        assert record.expires_at == record.valid_until == deadline
         return
     assert grants["reference"].refresh_token == "private"
     worker = replace(sessions, store=other)

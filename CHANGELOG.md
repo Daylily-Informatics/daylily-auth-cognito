@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.2.0
+
+* Both session backends accept opt-in application fields, including nested JSON objects, lists, booleans and nulls. Existing identity-only 3.1 cookies remain readable. Upgrade all workers before issuing the new fields.
+* Direct and password login resolvers can return a `SessionProfile`. Broker consumers pass the verified subject and selected context to `Browser.establish`. Use `replace_context` after profile or grant revalidation. It preserves the identity and cannot extend the session.
+* An optional `valid_until` Unix timestamp bounds the session and any renewals. Cookie Max-Age follows the effective expiry. Signed copies keep their original expiry even after replacement or logout. Keep credentials, provider challenges and private grant references out of application context.
+* The CLI extra continues to require `cli-core-yo==3.0.2`. See the [upgrade steps](MIGRATING_TO_3_0_0.md) and [session examples](docs/browser.md#application-context).
+
 ## 3.1.1
 
 * The `cli` extra pins [cli-core-yo 3.0.2](https://pypi.org/project/cli-core-yo/3.0.2/). Update matching direct constraints together. The session backends and `daycog` command interfaces are unchanged.

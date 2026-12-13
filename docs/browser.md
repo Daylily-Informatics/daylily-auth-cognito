@@ -6,14 +6,15 @@ The `sessions` module has no provider, database or web framework dependency. Cho
 
 | Decision | Server-side `Sessions` | `SignedCookieSessions` |
 | --- | --- | --- |
-| Browser holds | Random handle | Readable issuer, subject, timestamps and random nonce, authenticated by HMAC-SHA256 |
+| Browser holds | Random handle | Readable issuer, subject, timestamps, nonce and any selected application fields, authenticated by HMAC-SHA256 |
+| Application context | Stored with the session | Visible to anyone holding the cookie |
 | Shared across workers | Service-specific session store | Dedicated signing key, scope and lifetime settings |
 | On explicit renewal | Atomically replace the handle and restart its lifetime | Reissue up to the original absolute deadline. Earlier copies keep their expiry. |
 | On logout or replacing a session | Revoke the prior handle across workers | Clear or replace this browser’s cookie. Other copies can remain valid. |
 | On authorization denial | Delete the stored record | Reject the request. A retained copy can work again if the policy later allows it. |
 | Renewable provider credentials | Server-side handler returns an opaque grant reference | Unsupported. Use server-side sessions for these flows. |
 
-Choose server-side storage when logout must revoke every copy of a particular session or the browser must never see the subject. Choose signing for a minimal client-held identity where the service checks current permissions on every request. For the general limits of signed cookies see [Django’s discussion of cookie-based sessions](https://docs.djangoproject.com/en/5.2/topics/http/sessions/#using-cookie-based-sessions).
+Choose server-side storage for confidential data, large profiles or immediate revocation of a particular session. Signing works for a compact, readable snapshot when the service can tolerate earlier copies remaining in circulation. Both modes require the service to check current authorization. See [Django’s discussion of cookie-based sessions](https://docs.djangoproject.com/en/5.2/topics/http/sessions/#using-cookie-based-sessions).
 
 ```python
 from daylily_auth_cognito.sessions import Sessions, SignedCookieSessions
@@ -44,7 +45,74 @@ Pass the chosen browser to [either example app](examples/routes.py). For a signe
 
 In the example, a sign-in at 10:00 expires at 10:15. Explicit renewal at 10:10 issues a cookie expiring at 10:25. Repeated early renewals can extend it only to 11:00. Reading the cookie leaves the deadline unchanged. The signed session’s `issued_at` stays at 10:00. A service can deny earlier sign-ins using its own revocation timestamp in `authorize`.
 
-Keep the issuer and subject short and non-sensitive. Signed data is readable. Use an opaque subject identifier and fetch profile and entitlement data using the service’s own records. Never substitute a token, email address or personal data for an identifier. The web adapter rejects a cookie name and value over 4096 bytes including the equals sign. The payload has no fields for arbitrary context, roles, provider credentials or grant references.
+Keep the issuer and subject short and non-sensitive. Use a stable opaque identifier. Never substitute a token or email address for that identifier.
+
+## Application context
+
+Both backends default to an empty `Session.context`. Set `context_fields` to a set or frozenset of permitted **top-level** names. The service constructs every nested object from verified data and decides which fields are required. The library accepts dictionaries with nonempty string keys, lists, strings, integers, finite floats, booleans and `None`. It rejects unconfigured fields and common credential names even inside nested lists or objects.
+
+For signed cookies, include only data the user may read. A name check cannot recognize a credential hidden in an unrelated field. Never copy the provider response, unfiltered claims, request body, challenge state, private grant references or secrets. Keep any personal data to the minimum the service permits. A role or grant snapshot can go stale. Check current account status, tenant membership, grant revision and access to the requested resource at the service.
+
+```python
+from daylily_auth_cognito.sessions import SessionProfile, SignedCookieSessions, Subject
+from daylily_auth_cognito.web import Browser
+
+
+def make_browser(key, still_authorized):
+    return Browser(
+        cookie="__Host-reports-staff",
+        sessions=SignedCookieSessions(
+            signing_key=key,
+            scope="reports.production.staff",
+            lifetime=900,
+            absolute_lifetime=3600,
+            authorize=still_authorized,
+            context_fields=frozenset({"name", "roles", "app_context"}),
+        ),
+    )
+
+
+def staff_profile(account):
+    # The service has checked the account and its tenant membership.
+    return SessionProfile(
+        Subject(account.issuer, account.subject),
+        context={
+            "name": account.display_name,
+            "roles": list(account.role_names),
+            "app_context": {"tenant_id": account.tenant_id, "groups": list(account.groups)},
+        },
+        valid_until=account.grant_expiry_seconds_since_epoch,
+    )
+```
+
+Return this profile from the `Login` or `PasswordFlow` resolver after resolving the verified identity to the local account. A plain `Subject` still works. `Browser.finish` passes the result through. A caller managing the final response itself receives the subject, context, deadline and any server-side grant reference on `CompletedLogin` or `AcceptedIdentity`. For a broker, build the same profile after redemption.
+
+```python
+def establish_staff(web, request, response, verified_account):
+    profile = staff_profile(verified_account)
+    web.establish(request, response, profile.subject, context=profile.context, valid_until=profile.valid_until)
+
+
+def bind_report(web, request, response, reports):
+    current = web.current(request)
+    app = current.context["app_context"]
+    binding = reports.authorize_and_bind(current.identity, app["tenant_id"])
+    snapshot = {**current.context, "app_context": {**app, "binding_id": binding.public_id}}
+    web.replace_context(request, response, context=snapshot, valid_until=binding.expires_at_epoch)
+```
+
+Here `reports` is the application’s authorization service. The binding identifier must convey no access by itself. Use this update on a subsequent, CSRF-protected request. If the binding is created during the login callback, assemble the final context **before** `establish`. Browser operations read the incoming request cookie, so write the session once per response.
+
+| Operation | Effect |
+| --- | --- |
+| Establish | Check authorization and store or sign a copy. `valid_until` is an optional absolute Unix timestamp in whole seconds. An `expires_at` string inside context has no enforcement effect. |
+| Read | Authenticate the session, check its lifetime and call `authorize`. In-place edits to the returned context do not persist. |
+| Replace | Authorize the current and proposed records. Supply the entire new context. Omitted fields disappear. Keep the same identity, issuance time and grant reference. The deadline may only shorten. |
+| Renew | Keep the current context and any `valid_until` cap. Signed sessions also retain their original absolute lifetime. |
+
+Replacement and renewal rotate a stored handle atomically. In signed mode, a copied older cookie keeps its original data and expiry. **Shortening a new cookie does not revoke an old copy.** If a grant or binding changes, reject stale copies through live authorization or use server-side storage. Start a new session for a different identity.
+
+The web adapter enforces a 4096-byte limit on the cookie name, equals sign and encoded value combined. Encoding and the signature use some of that space. Oversize data raises `ValueError`. The library never truncates, splits or switches storage. Keep one copy of each field, derive display aliases on read and use service lookups or server-side sessions for larger records. See [nested staff, buyer and recipient test cases](../tests/test_session_context.py).
 
 ## Start with a verified broker handoff
 
@@ -89,7 +157,7 @@ def make_login(settings, transactions, resolve_user):
 1. `Browser.start` creates fresh state, a separate browser binding, nonce and [S256 PKCE verifier](https://docs.aws.amazon.com/cognito/latest/developerguide/using-pkce-in-authorization-code.html). The verifier, provider and local return path stay in the transaction store. A per-attempt cookie allows parallel tabs.
 2. `Browser.finish` requires the callback origin and path, state and browser binding. The store atomically consumes the transaction before code redemption. A missing, expired, mismatched or already used transaction cannot create a session. Start a fresh login after failure.
 3. The provider verifies identity and nonce. Cognito also verifies the paired access token and matching subject. Direct Google uses the signed Google ID token and checks the access-token hash when present.
-4. `resolve_user(verified)` must return an application `Subject` or raise `AccessDenied`. Check application-specific provider eligibility, email verification, account status and linking policy here.
+4. `resolve_user(verified)` must return an application `Subject` or `SessionProfile`, or raise `AccessDenied`. Check application-specific provider eligibility, email verification, account status and linking policy here.
 5. The web adapter replaces the browser cookie using the selected backend and redirects to the saved local path. Server-side sessions also revoke the former handle.
 
 ## Provider credential renewal
@@ -124,7 +192,7 @@ Register the handler on the trusted flow at startup. The application supplies th
 | Operation | Required behavior |
 | --- | --- |
 | `TransactionStore.put / take` | Persist a private record with expiry. Consume once atomically, including across workers. |
-| `SessionStore.create / get` | Store by the supplied digest in a service-specific namespace. Return a `Session` or `None`. Raise on unavailability. |
+| `SessionStore.create / get` | Store the entire record, including context and deadline, by the supplied digest in a service-specific namespace. Return a `Session` or `None`. Raise on unavailability. |
 | `SessionStore.rotate` | Replace a live key in one atomic operation. Return false if the former key is no longer live. |
 | `SessionStore.delete` | Invalidate across workers. An absent key is already invalid. |
 
@@ -132,6 +200,6 @@ See the [SQLite implementation](examples/stores.py) for single-host applications
 
 Use a unique `__Host-` cookie name. The web adapter sets Secure, HttpOnly, SameSite=Lax and path `/`, with no Domain. Serve over HTTPS. Protect state-changing endpoints, including logout and renewal, using application CSRF protection. Use `Browser.renew` and `Browser.logout` for both modes. A local logout does not revoke credentials or end provider SSO.
 
-Outside FastAPI, call `create` to issue a value and `load` to recover a `Session`. Use `renew_cookie(value)` for the new value and exact remaining Max-Age in seconds. Clear the cookie on logout. Only the server-side backend exposes `logout(value)`, which must also be called to delete the stored record.
+Outside FastAPI, call `create` to issue a value and `load` to recover a `Session`. Use `create_cookie(subject, context=..., valid_until=...)`, `replace_context(value, context=...)` or `renew_cookie(value)` for a pair of cookie value and remaining Max-Age in seconds. Clear the cookie on logout. Only the server-side backend exposes `logout(value)`, which must also be called to delete the stored record.
 
 To end Cognito SSO, redirect to `provider.logout_url(logout_uri=registered_destination)` after local logout. Select a trusted registered sign-out destination. The [managed sign-out endpoint](https://docs.aws.amazon.com/cognito/latest/developerguide/logout-endpoint.html) uses `logout_uri` for that destination. `redirect_uri` starts a new sign-in. Begin a separate login for fresh state and PKCE when another login is wanted.

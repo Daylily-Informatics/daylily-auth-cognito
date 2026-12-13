@@ -5,6 +5,7 @@ from fastapi.responses import RedirectResponse
 
 from daylily_auth_cognito.browser import Login
 from daylily_auth_cognito.errors import AuthError
+from daylily_auth_cognito.sessions import SessionProfile
 from daylily_auth_cognito.web import Browser, auth_error
 
 
@@ -53,10 +54,13 @@ def broker_app(web: Browser, redeem_bound_handoff, require_csrf) -> FastAPI:
     @app.get("/broker/callback")
     def redeem(request: Request):
         # The service checks browser binding and redeems a one-use code with the broker.
-        # It returns a Subject only after destination, purpose and local eligibility match.
-        subject = redeem_bound_handoff(request)
+        # Return a Subject or SessionProfile only after checking destination, purpose and eligibility.
+        result = redeem_bound_handoff(request)
         response = RedirectResponse("/me", status_code=303, headers={"Referrer-Policy": "no-referrer"})
-        web.establish(request, response, subject)
+        if isinstance(result, SessionProfile):
+            web.establish(request, response, result.subject, context=result.context, valid_until=result.valid_until)
+        else:
+            web.establish(request, response, result)
         return response
 
     return app

@@ -9,7 +9,7 @@ from typing import Any
 from ..browser.flow import AcceptedIdentity, Credentials, _accept
 from ..errors import InvalidCredentials
 from ..runtime import CognitoVerifier, VerifiedIdentity
-from ..sessions import Subject
+from ..sessions import SessionProfile, Subject
 from .client import CognitoAdminClient
 
 
@@ -41,7 +41,7 @@ class PasswordFlow:
     """Programmatic password login. Challenge sessions remain on the calling server."""
 
     admin: CognitoAdminClient
-    resolve: Callable[[VerifiedIdentity], Subject]
+    resolve: Callable[[VerifiedIdentity], Subject | SessionProfile]
     credential_handler: Callable[[VerifiedIdentity, Subject, Credentials], str] | None = None
 
     def _result(self, response: dict[str, Any]) -> Challenge | AcceptedIdentity:
