@@ -1,191 +1,90 @@
-"""Tests for token-free Cognito browser session handling."""
+"""Direct sign-in across two workers with a real signed token pair."""
 
-from __future__ import annotations
-
-import asyncio
-from typing import Any
-from unittest import mock
+from dataclasses import replace
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi import FastAPI, Request
+from fastapi.testclient import TestClient
 
-from daylily_auth_cognito.browser import session as web_session
-from daylily_auth_cognito.browser.session import (
-    CONFIG_STATE_KEY,
-    SESSION_EXPIRED_REASON,
-    CognitoWebSessionConfig,
-    SessionPrincipal,
-    clear_session_principal,
-    complete_cognito_callback,
-    configure_session_middleware,
-    load_session_principal,
-    start_cognito_login,
-    store_session_principal,
-)
+from daylily_auth_cognito.browser import Cognito, Login
+from daylily_auth_cognito.errors import AuthError, InvalidCredentials, Unavailable
+from daylily_auth_cognito.sessions import Sessions, Subject
+from daylily_auth_cognito.web import Browser, auth_error
+from docs.examples.stores import Store
 
 
-async def _receive() -> dict[str, Any]:
-    return {"type": "http.request", "body": b"", "more_body": False}
+def test_verified_sign_in_and_revocation(signed, monkeypatch, tmp_path):
+    verifier, issue = signed
+    first = Store(tmp_path / "data.db")
+    other = Store(tmp_path / "data.db")
+    provider = Cognito(verifier=verifier, domain="auth.example.test", identity_provider="Google")
+    grants = {}
 
+    def retain(identity, subject, credentials):
+        assert subject.subject == identity.subject
+        grants["reference"] = credentials
+        return "reference"
 
-def _make_request(app: FastAPI | None = None, path: str = "/") -> Request:
-    target_app = app or FastAPI()
-    scope = {
-        "type": "http",
-        "http_version": "1.1",
-        "method": "GET",
-        "scheme": "https",
-        "path": path,
-        "raw_path": path.encode("utf-8"),
-        "query_string": b"",
-        "headers": [],
-        "client": ("127.0.0.1", 12345),
-        "server": ("app.example.test", 443),
-        "app": target_app,
-        "session": {},
-        "state": {},
-    }
-    return Request(scope, _receive)
-
-
-def _config(**overrides: Any) -> CognitoWebSessionConfig:
-    defaults = {
-        "domain": "auth.example.test",
-        "client_id": "client-123",
-        "redirect_uri": "https://app.example.test/auth/callback",
-        "logout_uri": "https://app.example.test/logout",
-        "session_secret_key": "secret-123",
-        "session_cookie_name": "daycog_session",
-        "public_base_url": "https://app.example.test",
-        "server_instance_id": "server-123",
-    }
-    defaults.update(overrides)
-    return CognitoWebSessionConfig(**defaults)
-
-
-def test_configure_session_middleware_registers_shared_contract() -> None:
-    app = FastAPI()
-    config = _config()
-
-    configure_session_middleware(app, config)
-
-    assert app.state.__dict__[CONFIG_STATE_KEY] is config
-    assert len(app.user_middleware) == 1
-
-
-def test_start_cognito_login_sets_state_and_next_path() -> None:
-    app = FastAPI()
-    request = _make_request(app)
-    config = _config()
-
-    response = start_cognito_login(request, config, next_path="/reports?tab=1")
-
-    assert request.session[config.state_session_key]
-    assert request.session[config.next_path_session_key] == "/reports?tab=1"
-    assert response.status_code == 302
-    assert "state=" in response.headers["location"]
-    assert "client_id=client-123" in response.headers["location"]
-
-
-def test_store_session_principal_rejects_raw_tokens() -> None:
-    request = _make_request()
-    config = _config()
-
-    with pytest.raises(ValueError, match="raw OAuth tokens"):
-        store_session_principal(
-            request,
-            config,
-            SessionPrincipal(
-                user_sub="user-123",
-                email="user@example.test",
-                app_context={"nested": {"access_token": "secret"}},
-            ),
-        )
-
-
-def test_complete_callback_awaits_async_exchange_and_stores_normalized_principal(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    app = FastAPI()
-    request = _make_request(app, path="/auth/callback")
-    config = _config()
-    request.session[config.state_session_key] = "state-123"
-    request.session[config.next_path_session_key] = "/reports"
-
-    exchange = mock.AsyncMock(
-        return_value={
-            "access_token": "access-123",
-            "id_token": "id-123",
-            "refresh_token": "refresh-123",
-        }
+    login = Login(
+        name="recipient", provider=provider, callback_url="https://app.example.test/callback",
+        transactions=first, lifetime=120, scopes=("openid", "email"),
+        resolve=lambda verified: Subject(verified.issuer, verified.subject), credential_handler=retain,
     )
-    monkeypatch.setattr(web_session, "exchange_authorization_code_async", exchange)
-
-    async def resolve_principal(tokens: dict[str, str], request: Request) -> dict[str, Any]:
-        assert tokens["access_token"] == "access-123"
-        assert request.url.path == "/auth/callback"
-        return {
-            "user_sub": "user-123",
-            "email": "user@example.test",
-            "roles": ["admin"],
-            "cognito_groups": ["scientists"],
-            "app_context": {"workspace": "lab-a"},
-        }
-
-    response = asyncio.run(
-        complete_cognito_callback(
-            request,
-            config,
-            code="code-123",
-            state="state-123",
-            resolve_principal=resolve_principal,
-        )
-    )
-
-    assert response.status_code == 302
-    assert response.headers["location"] == "/reports"
-    assert exchange.await_count == 1
-    assert request.session["email"] == "user@example.test"
-    assert request.session["roles"] == ["admin"]
-    assert request.session["app_context"] == {"workspace": "lab-a"}
-    assert request.session["server_instance_id"] == "server-123"
-    assert "access_token" not in request.session
-    assert "id_token" not in request.session
-    assert "refresh_token" not in request.session
-
-
-def test_load_session_principal_invalidates_stale_server_instance() -> None:
+    sessions = Sessions(store=first, lifetime=900, authorize=lambda row: row.grant_reference in grants)
+    web = Browser(sessions=sessions, cookie="__Host-example")
     app = FastAPI()
-    request = _make_request(app)
-    config = _config(server_instance_id="server-new")
-    app.state.__dict__[CONFIG_STATE_KEY] = config
-    request.session.update(
-        SessionPrincipal(
-            user_sub="user-123",
-            email="user@example.test",
-            server_instance_id="server-old",
-        ).to_session_dict()
-    )
+    app.add_exception_handler(AuthError, auth_error)
 
-    principal = load_session_principal(request)
+    @app.get("/login")
+    def start():
+        return web.start(login, return_path="/account")
 
-    assert principal is None
-    assert request.state.cognito_auth_reason == SESSION_EXPIRED_REASON
-    assert request.session == {}
+    @app.get("/callback")
+    def finish(request: Request):
+        return web.finish(request, replace(login, transactions=other))
+
+    browser = TestClient(app, base_url="https://app.example.test", follow_redirects=False)
+    begin = browser.get("/login")
+    params = parse_qs(urlsplit(begin.headers["location"]).query)
+    assert params["identity_provider"] == ["Google"]
+    assert params["code_challenge_method"] == ["S256"]
+    access = issue(client_id="client", token_use="access")
+    token = issue(token_use="id", aud="client", nonce=params["nonce"][0], access_token=access)
+
+    def redeem(self, fields):
+        assert fields["code_verifier"]
+        return {"access_token": access, "id_token": token, "refresh_token": "private", "expires_in": 60}
+
+    monkeypatch.setattr(Cognito, "_redeem", redeem)
+    args = {"code": "code", "state": params["state"][0]}
+    completed = browser.get("/callback", params=args)
+    assert completed.headers["location"] == "/account"
+    assert grants["reference"].refresh_token == "private"
+    handle = browser.cookies[web.cookie]
+    worker = replace(sessions, store=other)
+    record = worker.load(handle)
+    assert record.identity.subject == "person" and record.grant_reference == "reference"
+    assert "private" not in repr(record)
+    assert browser.get("/callback", params=args).status_code == 401
+    renewed = worker.renew(handle)
+    with pytest.raises(InvalidCredentials):
+        sessions.load(handle)
+    sessions.logout(renewed)
+    with pytest.raises(InvalidCredentials):
+        worker.load(renewed)
 
 
-def test_clear_session_principal_removes_principal_fields() -> None:
-    request = _make_request()
-    request.session.update(
-        {
-            "user_sub": "user-123",
-            "email": "user@example.test",
-            "roles": ["admin"],
-            "access_token": "access-123",
-            "refresh_token": "refresh-123",
-        }
-    )
+def test_broker_and_store_outage(tmp_path, monkeypatch):
+    store = Store(tmp_path / "service.db")
+    sessions = Sessions(store=store, lifetime=900, authorize=lambda record: True)
+    identity = Subject("https://broker.example.test", "local-subject")
+    handle = sessions.create(identity)
+    assert sessions.load(handle).identity == identity
 
-    clear_session_principal(request)
+    def unavailable(key):
+        raise OSError
 
-    assert request.session == {}
+    monkeypatch.setattr(store, "get", unavailable)
+    with pytest.raises(Unavailable):
+        sessions.load(handle)

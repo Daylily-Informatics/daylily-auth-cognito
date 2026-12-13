@@ -1,42 +1,31 @@
-"""Tests for FastAPI bearer dependency creation."""
-
-from __future__ import annotations
-
-from unittest import mock
+from functools import partial
 
 import pytest
 from fastapi import HTTPException
-from fastapi.security import HTTPAuthorizationCredentials
+from starlette.requests import Request
 
-from daylily_auth_cognito.runtime.fastapi import create_auth_dependency, security
-
-
-def test_security_is_optional_http_bearer() -> None:
-    assert security.auto_error is False
+from daylily_auth_cognito.errors import Unavailable
+from daylily_auth_cognito.web import bearer_dependency
 
 
-def test_create_auth_dependency_requires_credentials_by_default() -> None:
-    verifier = mock.Mock()
-    dependency = create_auth_dependency(verifier)
+def test_bearer_errors(signed):
+    verifier, issue = signed
+    dep = bearer_dependency(partial(verifier.verify_access, required_scopes=frozenset({"read"})))
 
-    with pytest.raises(HTTPException, match="Authentication required") as exc_info:
-        dependency(None)
+    def request(value):
+        return Request({"type": "http", "headers": [(b"authorization", value.encode())]})
 
-    assert exc_info.value.headers == {"WWW-Authenticate": "Bearer"}
+    with pytest.raises(HTTPException) as wrong:
+        dep(request("Basic credentials"))
+    assert wrong.value.status_code == 401
+    token = issue(client_id="client", token_use="access", scope="write")
+    with pytest.raises(HTTPException) as denied:
+        dep(request("Bearer " + token))
+    assert denied.value.status_code == 403
 
+    def unavailable(value):
+        raise Unavailable
 
-def test_create_auth_dependency_can_be_optional() -> None:
-    dependency = create_auth_dependency(mock.Mock(), optional=True)
-
-    assert dependency(None) is None
-
-
-def test_create_auth_dependency_delegates_to_verifier() -> None:
-    verifier = mock.Mock()
-    verifier.verify_token.return_value = {"sub": "user-123"}
-    dependency = create_auth_dependency(verifier)
-
-    result = dependency(HTTPAuthorizationCredentials(scheme="Bearer", credentials="token-123"))
-
-    assert result == {"sub": "user-123"}
-    verifier.verify_token.assert_called_once_with("token-123")
+    with pytest.raises(HTTPException) as down:
+        bearer_dependency(unavailable)(request("Bearer " + token))
+    assert down.value.status_code == 503

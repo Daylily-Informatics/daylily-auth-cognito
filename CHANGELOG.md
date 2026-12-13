@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.0.0
+
+* Split core verification and sessions from the web, admin and CLI dependencies. Python 3.12 or newer is required.
+* Replaced generic and unsigned verification with signed, purpose-specific results. Shared issuer key sets distinguish dependency outages from invalid credentials.
+* Bound browser logins to fresh PKCE, state and nonce. Replaced signed session payloads with opaque IDs and service-owned storage. Renewable credentials go only to the configured handler.
+* Made email verification, provider mappings and secret delivery explicit. Paginated client discovery, preserved unrelated client settings and added confidential-client password recovery.
+* Adopted `cli-core-yo` 3.0.0. Removed ambient CLI profile and region selection. Restored JSON listings and separated confidential values from normal output.
+
+Read the [3.0.0 migration guide](MIGRATING_TO_3_0_0.md) before upgrading.
+
 ## 2.0.0
 
 - Published the standalone `daylily-auth-cognito` distribution and `daylily_auth_cognito` package.

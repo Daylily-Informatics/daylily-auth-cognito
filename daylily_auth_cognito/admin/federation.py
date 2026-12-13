@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from botocore.exceptions import ClientError
+
 from .app_clients import build_user_pool_client_update_request, find_app_client, merge_unique_strings
 from .client import CognitoAdminClient
 
@@ -13,6 +15,7 @@ def ensure_google_federation(
     *,
     google_client_id: str,
     google_client_secret: str,
+    attribute_mapping: dict[str, str],
     scopes: str = "openid email profile",
     user_pool_id: str | None = None,
     app_name: str | None = None,
@@ -26,24 +29,23 @@ def ensure_google_federation(
         "client_secret": google_client_secret,
         "authorize_scopes": scopes,
     }
-    attribute_mapping = {"email": "email", "username": "sub"}
+    if not attribute_mapping:
+        raise ValueError("Supply the pool’s Google attribute mapping")
 
     idp_name = "Google"
     try:
         admin.cognito.describe_identity_provider(UserPoolId=pool_id, ProviderName=idp_name)
-        admin.cognito.update_identity_provider(
-            UserPoolId=pool_id,
-            ProviderName=idp_name,
-            ProviderDetails=provider_details,
-            AttributeMapping=attribute_mapping,
-        )
-    except Exception:
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "ResourceNotFoundException":
+            raise
         admin.cognito.create_identity_provider(
-            UserPoolId=pool_id,
-            ProviderName=idp_name,
-            ProviderType=idp_name,
-            ProviderDetails=provider_details,
-            AttributeMapping=attribute_mapping,
+            UserPoolId=pool_id, ProviderName=idp_name, ProviderType=idp_name,
+            ProviderDetails=provider_details, AttributeMapping=attribute_mapping,
+        )
+    else:
+        admin.cognito.update_identity_provider(
+            UserPoolId=pool_id, ProviderName=idp_name,
+            ProviderDetails=provider_details, AttributeMapping=attribute_mapping,
         )
 
     update_kwargs = build_user_pool_client_update_request(

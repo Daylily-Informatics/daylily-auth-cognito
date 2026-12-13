@@ -9,7 +9,9 @@ from datetime import datetime, timezone
 from unittest import mock
 
 import pytest
-from fastapi import HTTPException
+from botocore.exceptions import ClientError
+
+from daylily_auth_cognito.errors import AccessDenied
 
 from daylily_auth_cognito.admin import federation, passwords, pools, users
 from daylily_auth_cognito.admin.client import CognitoAdminClient
@@ -55,11 +57,11 @@ def test_admin_client_enforces_email_domain_policy() -> None:
     admin = _admin(email_domain_policy=DomainValidator(allowed_domains="example.test"))
 
     admin.validate_email_domain("user@example.test")
-    with pytest.raises(HTTPException, match="allowed list"):
+    with pytest.raises(AccessDenied, match="allowed list"):
         admin.validate_email_domain("user@other.test")
 
 
-def test_ensure_user_pool_creates_pool_and_sets_admin_state() -> None:
+def test_ensure_user_pool_creates_pool_without_retargeting_admin() -> None:
     cognito = mock.Mock()
     paginator = mock.Mock()
     paginator.paginate.return_value = [{"UserPools": []}]
@@ -72,7 +74,7 @@ def test_ensure_user_pool_creates_pool_and_sets_admin_state() -> None:
 
     assert created["pool_id"] == "pool-999"
     assert created["pool_name"] == "ursa-users"
-    assert admin.user_pool_id == "pool-999"
+    assert admin.user_pool_id == "pool-123"
     cognito.create_user_pool.assert_called_once()
 
 
@@ -85,6 +87,7 @@ def test_create_user_and_export_users_delegate_through_admin_client() -> None:
         admin,
         email="user@example.test",
         customer_id="CUST-42",
+        email_verified=False,
         suppress_message=True,
         extra_attributes=[{"Name": "custom:role", "Value": "scientist"}],
     )
@@ -115,41 +118,21 @@ def test_create_user_and_export_users_delegate_through_admin_client() -> None:
     assert exported["users"][0]["attributes"]["email"] == "user@example.test"
 
 
-def test_password_helpers_return_normalized_auth_payloads() -> None:
-    cognito = mock.Mock()
-    cognito.admin_initiate_auth.return_value = {
-        "AuthenticationResult": {
-            "AccessToken": "access-123",
-            "IdToken": "id-123",
-            "RefreshToken": "refresh-123",
-            "ExpiresIn": 3600,
-            "TokenType": "Bearer",
-        }
-    }
-    cognito.admin_respond_to_auth_challenge.return_value = {
-        "AuthenticationResult": {
-            "AccessToken": "new-access-123",
-            "IdToken": "new-id-123",
-            "RefreshToken": "new-refresh-123",
-            "ExpiresIn": 3600,
-        }
-    }
-    admin = _admin(cognito)
-
-    auth_result = passwords.authenticate(admin, email="user@example.test", password="Secret123")
-    challenge_result = passwords.respond_to_new_password_challenge(
-        admin,
-        email="user@example.test",
-        new_password="NewSecret123",
-        session="session-123",
+def test_password_challenges_remain_server_side() -> None:
+    provider = mock.Mock()
+    provider.admin_initiate_auth.return_value = {"ChallengeName": "NEW_PASSWORD_REQUIRED", "Session": "private"}
+    provider.admin_respond_to_auth_challenge.return_value = {"ChallengeName": "SOFTWARE_TOKEN_MFA", "Session": "next"}
+    flow = passwords.PasswordFlow(admin=_admin(provider), resolve=mock.Mock())
+    first = flow.authenticate(email="user@example.test", password="example")
+    assert first.name == "NEW_PASSWORD_REQUIRED"
+    assert "private" not in repr(first)
+    second = flow.respond_to_new_password_challenge(
+        username="user@example.test", new_password="replacement", session=first.session,
     )
-
-    assert auth_result["access_token"] == "access-123"
-    assert challenge_result["access_token"] == "new-access-123"
-    auth_params = cognito.admin_initiate_auth.call_args.kwargs["AuthParameters"]
-    assert auth_params["SECRET_HASH"]
-    challenge_params = cognito.admin_respond_to_auth_challenge.call_args.kwargs["ChallengeResponses"]
-    assert challenge_params["SECRET_HASH"]
+    assert second.name == "SOFTWARE_TOKEN_MFA"
+    assert provider.admin_initiate_auth.call_args.kwargs["AuthParameters"]["SECRET_HASH"]
+    assert provider.admin_respond_to_auth_challenge.call_args.kwargs["ChallengeResponses"]["SECRET_HASH"]
+    flow.resolve.assert_not_called()
 
 
 def test_password_mutation_helpers_delegate_to_cognito() -> None:
@@ -176,6 +159,9 @@ def test_password_mutation_helpers_delegate_to_cognito() -> None:
         permanent=True,
     )
 
+    digest = admin.compute_secret_hash("user@example.test")
+    assert cognito.forgot_password.call_args.kwargs["SecretHash"] == digest
+    assert cognito.confirm_forgot_password.call_args.kwargs["SecretHash"] == digest
     cognito.forgot_password.assert_called_once()
     cognito.confirm_forgot_password.assert_called_once()
     cognito.change_password.assert_called_once()
@@ -184,17 +170,20 @@ def test_password_mutation_helpers_delegate_to_cognito() -> None:
 
 def test_ensure_google_federation_creates_provider_and_updates_app_client() -> None:
     cognito = mock.Mock()
-    cognito.list_user_pool_clients.return_value = {
+    cognito.get_paginator.return_value.paginate.return_value = [{
         "UserPoolClients": [{"ClientId": "client-123", "ClientName": "web-client"}]
-    }
+    }]
     cognito.describe_user_pool_client.return_value = {
         "UserPoolClient": {"SupportedIdentityProviders": ["COGNITO"], "ClientName": "web-client"}
     }
-    cognito.describe_identity_provider.side_effect = RuntimeError("missing")
+    cognito.describe_identity_provider.side_effect = ClientError(
+        {"Error": {"Code": "ResourceNotFoundException"}}, "DescribeIdentityProvider",
+    )
     admin = _admin(cognito)
 
     result = federation.ensure_google_federation(
         admin,
+        attribute_mapping={"email": "email", "email_verified": "email_verified"},
         google_client_id="google-client-123",
         google_client_secret="google-secret-123",
         app_name="web-client",

@@ -1,117 +1,87 @@
-"""Cognito Hosted UI URL builders and token exchange helpers."""
+"""Confidential token transport and the Cognito authorization-code provider."""
 
 from __future__ import annotations
 
-import asyncio
 import json
+import re
+import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass, field
 from typing import Any
 
-
-def _normalize_domain(domain: str) -> str:
-    value = domain.strip()
-    if not value:
-        raise ValueError("domain is required")
-    parsed = urllib.parse.urlsplit(value)
-    if parsed.scheme or parsed.netloc:
-        raise ValueError("domain must be a bare host without scheme")
-    if "/" in value:
-        raise ValueError("domain must be a bare host without path")
-    if any(char.isspace() for char in value):
-        raise ValueError("domain must not contain whitespace")
-    return value
+from ..errors import InvalidCredentials, Unavailable
+from ..runtime import CognitoVerifier, VerifiedIdentity
 
 
-def build_authorization_url(
-    *,
-    domain: str,
-    client_id: str,
-    redirect_uri: str,
-    response_type: str = "code",
-    scope: str = "openid email profile",
-    state: str | None = None,
-    code_challenge: str | None = None,
-    code_challenge_method: str | None = None,
-    identity_provider: str | None = None,
-) -> str:
-    params = {
-        "client_id": client_id,
-        "response_type": response_type,
-        "scope": scope,
-        "redirect_uri": redirect_uri,
-    }
-    if state:
-        params["state"] = state
-    if code_challenge:
-        params["code_challenge"] = code_challenge
-    if code_challenge_method:
-        params["code_challenge_method"] = code_challenge_method
-    if identity_provider is not None:
-        if not identity_provider or identity_provider != identity_provider.strip():
-            raise ValueError("identity_provider must be a non-empty provider name")
-        params["identity_provider"] = identity_provider
-    query = urllib.parse.urlencode(params)
-    return f"https://{_normalize_domain(domain)}/oauth2/authorize?{query}"
+def _https_url(url: str) -> None:
+    parsed = urllib.parse.urlsplit(url)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+            or parsed.fragment or "\\" in url or any(c.isspace() for c in url)):
+        raise ValueError("Expected a registered absolute HTTPS URL without user info or fragment")
 
 
-def build_logout_url(*, domain: str, client_id: str, logout_uri: str) -> str:
-    params = {"client_id": client_id, "logout_uri": logout_uri}
-    query = urllib.parse.urlencode(params)
-    return f"https://{_normalize_domain(domain)}/logout?{query}"
-
-
-def exchange_authorization_code(
-    *,
-    domain: str,
-    client_id: str,
-    code: str,
-    redirect_uri: str,
-    client_secret: str | None = None,
-    code_verifier: str | None = None,
-) -> dict[str, Any]:
-    url = f"https://{_normalize_domain(domain)}/oauth2/token"
-    data = {
-        "grant_type": "authorization_code",
-        "client_id": client_id,
-        "code": code,
-        "redirect_uri": redirect_uri,
-    }
-    if client_secret:
-        data["client_secret"] = client_secret
-    if code_verifier:
-        data["code_verifier"] = code_verifier
-
+def _exchange(endpoint: str, fields: dict[str, str]) -> dict[str, Any]:
     request = urllib.request.Request(
-        url,
-        data=urllib.parse.urlencode(data).encode("utf-8"),
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        method="POST",
+        endpoint, data=urllib.parse.urlencode(fields).encode("ascii"),
+        headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST",
     )
     try:
-        with urllib.request.urlopen(request) as response:
-            body = response.read().decode("utf-8")
-            return json.loads(body)
+        with urllib.request.urlopen(request, timeout=10) as response:
+            data = json.load(response)
     except urllib.error.HTTPError as exc:
-        error_body = exc.read().decode("utf-8") if exc.fp else ""
-        raise RuntimeError(f"Token exchange failed: HTTP {exc.code} - {error_body}") from exc
+        if exc.code in (400, 401, 403):
+            raise InvalidCredentials("Provider rejected the login exchange") from None
+        raise Unavailable("Provider token endpoint unavailable") from None
+    except (OSError, ValueError):
+        raise Unavailable("Provider token endpoint unavailable") from None
+    if not isinstance(data, dict):
+        raise Unavailable("Invalid provider response")
+    return data
 
 
-async def exchange_authorization_code_async(
-    *,
-    domain: str,
-    client_id: str,
-    code: str,
-    redirect_uri: str,
-    client_secret: str | None = None,
-    code_verifier: str | None = None,
-) -> dict[str, Any]:
-    return await asyncio.to_thread(
-        exchange_authorization_code,
-        domain=domain,
-        client_id=client_id,
-        code=code,
-        redirect_uri=redirect_uri,
-        client_secret=client_secret,
-        code_verifier=code_verifier,
-    )
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Cognito:
+    verifier: CognitoVerifier
+    domain: str
+    client_secret: str | None = field(default=None, repr=False)
+    identity_provider: str | None = None
+
+    def __post_init__(self) -> None:
+        if not re.fullmatch(r"[A-Za-z0-9-]+(?:[.][A-Za-z0-9-]+)+", self.domain):
+            raise ValueError("domain must be a bare hostname")
+        if self.identity_provider is not None and not self.identity_provider.strip():
+            raise ValueError("Missing identity provider")
+        if self.client_secret is not None and not self.client_secret.strip():
+            raise ValueError("Missing confidential client secret")
+
+    @property
+    def client_id(self) -> str:
+        return self.verifier.client_id
+
+    @property
+    def binding(self) -> tuple[str, ...]:
+        return (self.verifier.keys.issuer, self.domain, self.client_id, self.identity_provider or "")
+
+    def _authorize(self, params: dict[str, str], *, renewable: bool) -> str:
+        if self.identity_provider:
+            params["identity_provider"] = self.identity_provider
+        return f"https://{self.domain}/oauth2/authorize?" + urllib.parse.urlencode(params)
+
+    def _redeem(self, fields: dict[str, str]) -> dict[str, Any]:
+        if self.client_secret is not None:
+            fields["client_secret"] = self.client_secret
+        return _exchange(f"https://{self.domain}/oauth2/token", fields)
+
+    def _verify(self, id_token: str, access_token: str) -> VerifiedIdentity:
+        identity = self.verifier.verify_id(id_token, access_token=access_token)
+        access = self.verifier.verify_access(access_token, required_scopes=frozenset())
+        if access.subject != identity.subject:
+            raise InvalidCredentials("Token subjects differ")
+        return identity
+
+    def logout_url(self, *, logout_uri: str) -> str:
+        """Use a fixed registered sign-out destination supplied by the application."""
+        _https_url(logout_uri)
+        query = urllib.parse.urlencode({"client_id": self.client_id, "logout_uri": logout_uri})
+        return f"https://{self.domain}/logout?{query}"

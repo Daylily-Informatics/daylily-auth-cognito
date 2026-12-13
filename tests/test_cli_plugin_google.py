@@ -62,7 +62,7 @@ def test_google_client_details_resolution_covers_direct_json_config_and_error(
         "load_config_file",
         lambda *args, **kwargs: (_ for _ in ()).throw(plugin_config.ConfigError("missing")),
     )
-    with pytest.raises(click.exceptions.Exit):
+    with pytest.raises(plugin_config.ConfigError):
         plugin._resolve_google_client_details(
             google_client_id=None,
             google_client_secret=None,
@@ -71,7 +71,7 @@ def test_google_client_details_resolution_covers_direct_json_config_and_error(
 
     broken_json = tmp_path / "broken.json"
     broken_json.write_text("{not-json}", encoding="utf-8")
-    with pytest.raises(click.exceptions.Exit):
+    with pytest.raises(click.BadParameter):
         plugin._resolve_google_client_details(
             google_client_id=None,
             google_client_secret=None,
@@ -83,7 +83,7 @@ def test_add_google_idp_requires_app_or_client(monkeypatch: pytest.MonkeyPatch) 
     runner = CliRunner()
     app = create_app(spec)
 
-    result = runner.invoke(app, ["add-google-idp", "--pool-name", "ursa-users"])
+    result = runner.invoke(app, ["add-google-idp", "--attribute-map", "email=email,username=sub", "--pool-name", "ursa-users"])
 
     assert result.exit_code == 1
     assert "Provide one of: --app-name or --client-id" in result.stdout
@@ -116,7 +116,7 @@ def test_add_google_idp_success_delegates_to_admin_helpers(monkeypatch: pytest.M
     result = runner.invoke(
         app,
         [
-            "add-google-idp",
+            "add-google-idp", "--attribute-map", "email=email,username=sub",
             "--pool-name",
             "ursa-users",
             "--app-name",
@@ -167,7 +167,8 @@ def test_setup_with_google_sequences_setup_and_config_write(monkeypatch: pytest.
     result = runner.invoke(
         app,
         [
-            "setup-with-google",
+            "setup-with-google", "--attribute-map", "email=email,username=sub",
+            "--callback-url", "https://app.example.test/callback", "--domain-prefix", "auth",
             "--name",
             "ursa-users",
             "--client-name",

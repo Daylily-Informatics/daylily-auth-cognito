@@ -1,13 +1,6 @@
-"""Runtime verification helpers."""
+"""Verified identities and purpose-specific access credentials."""
 
-from .fastapi import create_auth_dependency
 from .jwks import JWKSCache
-from .m2m import verify_m2m_token_with_jwks
-from .verifier import CognitoTokenVerifier
+from .verifier import CognitoVerifier, VerifiedAccess, VerifiedIdentity, VerifiedMachine
 
-__all__ = [
-    "CognitoTokenVerifier",
-    "create_auth_dependency",
-    "JWKSCache",
-    "verify_m2m_token_with_jwks",
-]
+__all__ = ["CognitoVerifier", "JWKSCache", "VerifiedAccess", "VerifiedIdentity", "VerifiedMachine"]

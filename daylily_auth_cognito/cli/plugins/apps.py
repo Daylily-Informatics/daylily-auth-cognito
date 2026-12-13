@@ -18,7 +18,8 @@ from daylily_auth_cognito.admin.app_clients import (
 )
 from daylily_auth_cognito.admin.pools import find_user_pool_id_by_name
 
-from .config import MUTATE_POLICY, READ_JSON_POLICY, READ_POLICY, _get_admin_client, _parse_csv
+from ..delivery import secret_destination
+from .config import MUTATE_POLICY, WRITE_JSON_POLICY, READ_POLICY, _get_admin_client, _parse_csv
 
 
 def list_apps(
@@ -31,6 +32,10 @@ def list_apps(
     )
     pool_id = find_user_pool_id_by_name(admin, pool_name)
     clients = list_app_clients(admin, user_pool_id=pool_id)
+    if get_context().json_mode:
+        rows = [{"client_id": c["ClientId"], "client_name": c["ClientName"]} for c in clients]
+        ccyo_out.emit_json({"pool_id": pool_id, "clients": rows, "total": len(rows)})
+        return
     ccyo_out.info(f"Cognito App Clients ({pool_name} / {runtime.aws_region})")
     for client in clients:
         ccyo_out.info(f"- {client.get('ClientName', '')} ({client.get('ClientId', '')})")
@@ -44,7 +49,7 @@ def add_app(
     region: str | None = typer.Option(None, "--region", help="AWS region to use"),
     callback_url: str = typer.Option(..., "--callback-url", help="OAuth callback URL"),
     logout_url: str | None = typer.Option(None, "--logout-url", help="Optional logout URL"),
-    generate_secret: bool = typer.Option(False, "--generate-secret", help="Create app client with secret"),
+    secret_file: str | None = typer.Option(None, "--secret-file", help="New 0600 file for a confidential client"),
     oauth_flows: str = typer.Option("code", "--oauth-flows", help="Comma-separated OAuth flows"),
     scopes: str = typer.Option("openid,email,profile", "--scopes", help="Comma-separated OAuth scopes"),
     idps: str = typer.Option("COGNITO", "--idp", help="Comma-separated identity providers"),
@@ -69,20 +74,22 @@ def add_app(
     if readable == []:
         raise typer.BadParameter("--read-attributes must not be empty")
     try:
-        client = create_app_client(
-            admin,
-            client_name=app_name,
-            user_pool_id=pool_id,
-            generate_secret=generate_secret,
-            explicit_auth_flows=flows,
-            allowed_oauth_flows=_parse_csv(oauth_flows),
-            allowed_oauth_scopes=_parse_csv(scopes),
-            callback_urls=[callback_url],
-            logout_urls=[logout_url] if logout_url else [],
-            supported_identity_providers=_parse_csv(idps),
-            read_attributes=readable,
-            reuse_if_exists=False,
-        )
+        with secret_destination(secret_file) as deliver:
+            client = create_app_client(
+                admin,
+                client_name=app_name,
+                user_pool_id=pool_id,
+                generate_secret=secret_file is not None,
+                secret_handler=deliver,
+                explicit_auth_flows=flows,
+                allowed_oauth_flows=_parse_csv(oauth_flows),
+                allowed_oauth_scopes=_parse_csv(scopes),
+                callback_urls=[callback_url],
+                logout_urls=[logout_url] if logout_url else [],
+                supported_identity_providers=_parse_csv(idps),
+                read_attributes=readable,
+                reuse_if_exists=False,
+            )
     except ValueError as exc:
         ccyo_out.info(f"[red]x[/red] {exc}")
         raise typer.Exit(1) from exc
@@ -97,7 +104,7 @@ def add_m2m_app(
     profile: str | None = typer.Option(None, "--profile", help="AWS profile to use"),
     region: str | None = typer.Option(None, "--region", help="AWS region to use"),
     scopes: str = typer.Option(..., "--scopes", help="Comma-separated OAuth scopes for client_credentials"),
-    emit_json: bool = typer.Option(False, "--json", help="Emit machine-readable JSON"),
+    secret_file: str = typer.Option(..., "--secret-file", help="New owner-only file for the client secret"),
 ) -> None:
     admin, _runtime = _get_admin_client(
         profile=profile, region=region, require_config=False, require_required_keys=False, require_profile=True
@@ -107,20 +114,23 @@ def add_m2m_app(
         ccyo_out.info("[red]x[/red] Provide at least one scope with --scopes")
         raise typer.Exit(1)
     pool_id = find_user_pool_id_by_name(admin, pool_name)
-    created = create_m2m_app_client(admin, client_name=app_name, scopes=resolved_scopes, user_pool_id=pool_id)
+    with secret_destination(secret_file) as deliver:
+        if deliver is None:
+            raise typer.BadParameter("A secret file is required")
+        created = create_m2m_app_client(
+            admin, client_name=app_name, scopes=resolved_scopes, user_pool_id=pool_id, secret_handler=deliver,
+        )
     payload = {
         "pool_id": pool_id,
         "client_name": app_name,
         "client_id": str(created["ClientId"]),
-        "client_secret": str(created.get("ClientSecret", "")),
         "scopes": resolved_scopes,
     }
-    if emit_json or get_context().json_mode:
+    if get_context().json_mode:
         ccyo_out.emit_json(payload)
         return
     ccyo_out.info(f"Created M2M app client: {app_name} ({payload['client_id']})")
     ccyo_out.info(f"Allowed scopes: {', '.join(resolved_scopes)}")
-    ccyo_out.info(f"Client secret: {payload['client_secret']}")
 
 
 def edit_app(
@@ -220,7 +230,7 @@ def register(registry: CommandRegistry, spec: CliSpec | None = None) -> None:
         None, "add-app", add_app, help_text="Add a new app client to an existing pool.", policy=MUTATE_POLICY
     )
     registry.add_command(
-        None, "add-m2m-app", add_m2m_app, help_text="Create a client_credentials app client.", policy=READ_JSON_POLICY
+        None, "add-m2m-app", add_m2m_app, help_text="Create a client_credentials app client.", policy=WRITE_JSON_POLICY
     )
     registry.add_command(
         None, "edit-app", edit_app, help_text="Edit an existing app client in a pool.", policy=MUTATE_POLICY

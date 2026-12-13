@@ -1,15 +1,16 @@
-# daylily-auth-cognito Docs
+# Developer guide
 
-Primary documents:
-- `../IMPLEMENTATION_PLAN.md`
-- `../MIGRATING_TO_2_0_0.md`
-- `../CHANGELOG_2_0_0.md`
+| Task | Start here |
+| --- | --- |
+| Upgrade a service | [Breaking changes and replacements](../MIGRATING_TO_3_0_0.md) |
+| Verify user access, application access or identity | [Verification](verification.md) |
+| Integrate a provider, broker, shared store or credential handler | [Sessions and browser login](browser.md) |
+| Provision users and clients or configure daycog | [Administrator guide](operators.md) |
 
-Package boundaries:
-- `runtime/`: bearer verification, JWKS, M2M helpers, FastAPI dependency
-- `browser/`: Hosted UI login/callback/session helpers and Google OAuth HTTP helpers
-- `admin/`: Cognito mutation APIs
-- `cli/`: daycog command wiring and config handling
-- `policy/`: email-domain validation
+## Example application components
 
-CLI config handling is isolated in `daylily_auth_cognito.cli.config` and is not imported by runtime/browser/admin code.
+[Store](examples/stores.py) implements the two storage protocols with SQLite 3.35 or newer. Each operation opens a connection. Workers on the same host can share the same absolute database path. Use an owner-only directory for the disposable example database. For multiple hosts, implement the same atomic operations in the service’s shared store.
+
+[Routes](examples/routes.py) wires a service-supplied account resolver, authorization policy and request protections into a FastAPI app. The examples live in this repository. The installed library never selects an example store automatically.
+
+The [signed flow fixture](../tests/test_web_session.py) illustrates verification, protected renewal, browser binding, a second worker and revocation. Fixture source alone does not establish an application’s deployment behavior.

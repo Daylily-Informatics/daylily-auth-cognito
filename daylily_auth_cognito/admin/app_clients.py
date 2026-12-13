@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
+
+from ..errors import Unavailable
 
 from .client import CognitoAdminClient
 
@@ -28,6 +31,7 @@ MUTABLE_USER_POOL_CLIENT_FIELDS = (
     "EnablePropagateAdditionalUserContextData",
     "AuthSessionValidity",
     "RefreshTokenRotation",
+    "PublishSecretsInAWSSecretsManager",
 )
 
 REQUIRED_AUTH_FLOWS = (
@@ -60,13 +64,24 @@ def build_user_pool_client_update_request(
     for field in MUTABLE_USER_POOL_CLIENT_FIELDS:
         if field in client_config:
             update_kwargs[field] = client_config[field]
+    unknown = set(overrides).difference(MUTABLE_USER_POOL_CLIENT_FIELDS)
+    if unknown:
+        raise ValueError(f"Not editable: {', '.join(sorted(unknown))}")
     update_kwargs.update(overrides)
     return update_kwargs
 
 
 def list_app_clients(admin: CognitoAdminClient, *, user_pool_id: str | None = None) -> list[dict[str, str]]:
     pool_id = user_pool_id or admin.require_user_pool_id()
-    return admin.cognito.list_user_pool_clients(UserPoolId=pool_id, MaxResults=60).get("UserPoolClients", [])
+    paginator = admin.cognito.get_paginator("list_user_pool_clients")
+    return [
+        client for page in paginator.paginate(UserPoolId=pool_id)
+        for client in page.get("UserPoolClients", [])
+    ]
+
+
+class ClientNotFound(ValueError):
+    """No matching client in the selected pool."""
 
 
 def find_app_client(
@@ -78,14 +93,30 @@ def find_app_client(
 ) -> dict[str, str]:
     pool_id = user_pool_id or admin.require_user_pool_id()
     clients = list_app_clients(admin, user_pool_id=pool_id)
-    match = None
-    if client_id:
-        match = next((client for client in clients if client.get("ClientId") == client_id), None)
-    elif client_name:
-        match = next((client for client in clients if client.get("ClientName") == client_name), None)
-    if not match:
-        raise ValueError(f"App client not found: {client_id or client_name or '<unknown>'}")
+    if not client_id and not client_name:
+        raise ValueError("Supply an app client ID or name")
+    matches = [item for item in clients
+               if (not client_id or item["ClientId"] == client_id)
+               and (not client_name or item["ClientName"] == client_name)]
+    if not matches:
+        raise ClientNotFound(f"App client not found: {client_id or client_name}")
+    if len(matches) != 1:
+        raise ValueError("Ambiguous client name. Supply a client ID.")
+    match = matches[0]
     return {"client_id": str(match["ClientId"]), "client_name": str(match["ClientName"])}
+
+
+def _public_client(client: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in client.items() if k != "ClientSecret"}
+
+
+def _deliver(client: dict[str, Any], handler: Callable[[str], None] | None) -> dict[str, Any]:
+    if handler is not None:
+        try:
+            handler(client["ClientSecret"])
+        except Exception:
+            raise Unavailable("App client created but secret delivery failed") from None
+    return _public_client(client)
 
 
 def describe_app_client(
@@ -101,7 +132,7 @@ def describe_app_client(
     details = dict(response["UserPoolClient"])
     details["ClientId"] = found["client_id"]
     details["ClientName"] = found["client_name"]
-    return details
+    return _public_client(details)
 
 
 def create_app_client(
@@ -110,6 +141,7 @@ def create_app_client(
     client_name: str,
     user_pool_id: str | None = None,
     generate_secret: bool = False,
+    secret_handler: Callable[[str], None] | None = None,
     explicit_auth_flows: list[str] | None = None,
     allowed_oauth_flows: list[str] | None = None,
     allowed_oauth_scopes: list[str] | None = None,
@@ -122,35 +154,38 @@ def create_app_client(
     reuse_if_exists: bool = False,
 ) -> dict[str, Any]:
     pool_id = user_pool_id or admin.require_user_pool_id()
-    existing = next(
-        (client for client in list_app_clients(admin, user_pool_id=pool_id) if client.get("ClientName") == client_name),
-        None,
-    )
-    if existing:
-        if not reuse_if_exists:
+    matching = [item for item in list_app_clients(admin, user_pool_id=pool_id)
+                if item["ClientName"] == client_name]
+    if matching:
+        if len(matching) != 1 or not reuse_if_exists:
             raise ValueError(f"App client already exists: {client_name}")
-        admin.app_client_id = str(existing["ClientId"])
-        return describe_app_client(admin, user_pool_id=pool_id, client_id=admin.app_client_id)
-
+        if generate_secret or secret_handler is not None:
+            raise ValueError("Cannot issue a new secret for an existing client")
+        return _public_client(admin.cognito.describe_user_pool_client(
+            UserPoolId=pool_id, ClientId=matching[0]["ClientId"],
+        )["UserPoolClient"])
+    if generate_secret != (secret_handler is not None) or (generate_secret and not callable(secret_handler)):
+        raise ValueError("Supply a secret handler exactly when generating a client secret")
+    attributes = {}
+    if read_attributes is not None:
+        attributes["ReadAttributes"] = read_attributes
+    if write_attributes is not None:
+        attributes["WriteAttributes"] = write_attributes
+    if explicit_auth_flows is not None:
+        attributes["ExplicitAuthFlows"] = explicit_auth_flows
     response = admin.cognito.create_user_pool_client(
         UserPoolId=pool_id,
         ClientName=client_name,
         GenerateSecret=generate_secret,
-        ExplicitAuthFlows=explicit_auth_flows or list(REQUIRED_AUTH_FLOWS),
         AllowedOAuthFlows=allowed_oauth_flows or ["code"],
         AllowedOAuthScopes=allowed_oauth_scopes or ["openid", "email", "profile"],
         AllowedOAuthFlowsUserPoolClient=allowed_oauth_flows_user_pool_client,
         CallbackURLs=callback_urls or [],
         LogoutURLs=logout_urls or [],
         SupportedIdentityProviders=supported_identity_providers or ["COGNITO"],
-        ReadAttributes=read_attributes or ["email", "custom:customer_id"],
-        WriteAttributes=write_attributes or ["email"],
+        **attributes,
     )
-    client = dict(response["UserPoolClient"])
-    admin.app_client_id = str(client["ClientId"])
-    if client.get("ClientSecret"):
-        admin.app_client_secret = str(client["ClientSecret"])
-    return client
+    return _deliver(response["UserPoolClient"], secret_handler)
 
 
 def create_m2m_app_client(
@@ -158,9 +193,12 @@ def create_m2m_app_client(
     *,
     client_name: str,
     scopes: list[str],
+    secret_handler: Callable[[str], None],
     user_pool_id: str | None = None,
 ) -> dict[str, Any]:
     pool_id = user_pool_id or admin.require_user_pool_id()
+    if not scopes or not callable(secret_handler):
+        raise ValueError("M2M requires scopes and a secret destination")
     response = admin.cognito.create_user_pool_client(
         UserPoolId=pool_id,
         ClientName=client_name,
@@ -169,11 +207,7 @@ def create_m2m_app_client(
         AllowedOAuthScopes=scopes,
         AllowedOAuthFlowsUserPoolClient=True,
     )
-    client = dict(response["UserPoolClient"])
-    admin.app_client_id = str(client["ClientId"])
-    if client.get("ClientSecret"):
-        admin.app_client_secret = str(client["ClientSecret"])
-    return client
+    return _deliver(response["UserPoolClient"], secret_handler)
 
 
 def update_app_client(
@@ -193,7 +227,6 @@ def update_app_client(
         overrides=overrides,
     )
     admin.cognito.update_user_pool_client(**update_kwargs)
-    admin.app_client_id = found["client_id"]
     return update_kwargs
 
 
@@ -216,7 +249,6 @@ def update_app_client_auth_flows(
         REQUIRED_AUTH_FLOWS,
     )
     admin.cognito.update_user_pool_client(**update_kwargs)
-    admin.app_client_id = resolved_client_id
     return update_kwargs
 
 
@@ -234,6 +266,4 @@ def delete_app_client(
     if not resolved_client_id:
         resolved_client_id = admin.require_app_client_id()
     admin.cognito.delete_user_pool_client(UserPoolId=pool_id, ClientId=resolved_client_id)
-    if resolved_client_id == admin.app_client_id:
-        admin.app_client_id = None
     return True

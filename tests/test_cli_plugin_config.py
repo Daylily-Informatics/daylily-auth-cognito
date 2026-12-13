@@ -56,11 +56,6 @@ def test_parse_helpers_and_validation_branches(monkeypatch: pytest.MonkeyPatch) 
         {"Name": "email", "Value": "user@example.test"},
         {"Name": "custom:role", "Value": "scientist"},
     ]
-    assert plugin._resolve_callback_url(None, 8080, "auth/callback") == "http://localhost:8080/auth/callback"
-    assert (
-        plugin._resolve_callback_url("https://example.test/callback", 8080, "/ignored")
-        == "https://example.test/callback"
-    )
     assert plugin._resolve_mfa_configuration("off") == "OFF"
     assert plugin._resolve_mfa_configuration("required") == "ON"
 
@@ -112,7 +107,7 @@ def test_google_client_resolution_uses_json_then_config_and_errors(
     monkeypatch.setattr(
         plugin, "load_config_file", lambda *args, **kwargs: (_ for _ in ()).throw(plugin.ConfigError("missing"))
     )
-    with pytest.raises(click.exceptions.Exit):
+    with pytest.raises(plugin.ConfigError):
         plugin._resolve_google_client_details(
             google_client_id=None,
             google_client_secret=None,
@@ -121,7 +116,7 @@ def test_google_client_resolution_uses_json_then_config_and_errors(
 
     broken_json = tmp_path / "broken.json"
     broken_json.write_text("{not-json}", encoding="utf-8")
-    with pytest.raises(click.exceptions.Exit):
+    with pytest.raises(click.BadParameter):
         plugin._resolve_google_client_details(
             google_client_id=None,
             google_client_secret=None,
@@ -244,12 +239,13 @@ def test_runtime_and_admin_helpers_cover_error_and_success_paths(
     assert plugin._get_client_id() == "client-123"
 
     admin = mock.Mock()
-    monkeypatch.setattr(plugin, "CognitoAdminClient", lambda **kwargs: admin)
+    factory = mock.Mock(return_value=admin)
+    monkeypatch.setattr(plugin, "CognitoAdminClient", factory)
     resolved_admin, resolved_runtime = plugin._get_admin_client()
     assert resolved_admin is admin
     assert resolved_runtime is runtime
-    assert admin.user_pool_id == "pool-123"
-    assert admin.app_client_id == "client-123"
+    assert factory.call_args.kwargs["user_pool_id"] == "pool-123"
+    assert factory.call_args.kwargs["app_client_id"] == "client-123"
 
     bad_runtime = _runtime(path=path, values={})
     monkeypatch.setattr(plugin, "_get_runtime_config", lambda **kwargs: bad_runtime)
@@ -286,7 +282,8 @@ def test_select_config_client_and_resolve_values_from_aws(monkeypatch: pytest.Mo
     }
 
     monkeypatch.setattr(plugin.app_client_admin, "list_app_clients", lambda admin, user_pool_id=None: [])
-    assert plugin._select_config_client(admin, pool_id) is None
+    with pytest.raises(click.BadParameter):
+        plugin._select_config_client(admin, pool_id)
 
     monkeypatch.setattr(
         plugin.app_client_admin,
@@ -296,7 +293,7 @@ def test_select_config_client_and_resolve_values_from_aws(monkeypatch: pytest.Mo
             {"ClientId": "client-456", "ClientName": "api-client"},
         ],
     )
-    with pytest.raises(click.exceptions.Exit):
+    with pytest.raises(click.BadParameter):
         plugin._select_config_client(admin, pool_id)
     with pytest.raises(click.exceptions.Exit):
         plugin._select_config_client(admin, pool_id, client_name="web-client", client_id="client-123")

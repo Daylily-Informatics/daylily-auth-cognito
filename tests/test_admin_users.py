@@ -72,13 +72,15 @@ def test_list_and_customer_users_apply_filters_and_limits() -> None:
         {"Username": "u1"},
         {"Username": "u2"},
     ]
-    assert users.list_customer_users(admin, "cust-99") == [{"Username": "u1"}, {"Username": "u2"}]
+    match = {"Username": "u1", "Attributes": [{"Name": "custom:customer_id", "Value": "cust-99"}]}
+    paginator.paginate.return_value = [{"Users": [match]}, {"Users": [{"Username": "u2"}]}]
+    assert users.list_customer_users(admin, "cust-99") == [match]
     first_call = paginator.paginate.call_args_list[0].kwargs
     second_call = paginator.paginate.call_args_list[1].kwargs
     assert first_call["UserPoolId"] == "pool-123"
     assert first_call["Filter"] == 'email = "user@example.test"'
     assert first_call["PaginationConfig"] == {"MaxItems": 2}
-    assert second_call["Filter"] == 'custom:customer_id = "cust-99"'
+    assert "Filter" not in second_call
 
 
 def test_ensure_group_handles_existing_and_new_groups() -> None:
@@ -118,7 +120,7 @@ def test_delete_user_and_delete_all_users_cover_success_failure_and_skips() -> N
     cognito = mock.Mock()
     cognito.admin_delete_user.side_effect = [
         None,
-        ClientError({"Error": {"Code": "NotFound"}}, "AdminDeleteUser"),
+        ClientError({"Error": {"Code": "UserNotFoundException"}}, "AdminDeleteUser"),
     ]
     admin = _admin(cognito)
 

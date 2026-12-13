@@ -80,6 +80,7 @@ def test_status_json_reports_pool_state(monkeypatch) -> None:
     payload = json.loads(result.stdout)
     assert payload == {
         "config_path": "/tmp/daycog.yaml",
+        "config_source": "xdg",
         "region": "us-west-2",
         "pool_id": "pool-123",
         "client_id": "client-123",
@@ -89,12 +90,7 @@ def test_status_json_reports_pool_state(monkeypatch) -> None:
 
 
 def test_main_exits_using_cli_core_run(monkeypatch) -> None:
-    monkeypatch.setattr(cli_main, "run", lambda current_spec: 7)
-    monkeypatch.setattr(cli_main.sys, "exit", lambda code: (_ for _ in ()).throw(SystemExit(code)))
+    monkeypatch.setattr("cli_core_yo.app.run", lambda current_spec: 7)
 
-    try:
-        cli_main.main()
-    except SystemExit as exc:
-        assert exc.code == 7
-    else:  # pragma: no cover
-        raise AssertionError("main() did not exit")
+
+    assert cli_main.main() == 7

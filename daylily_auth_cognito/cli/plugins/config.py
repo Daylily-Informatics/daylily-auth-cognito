@@ -20,6 +20,7 @@ from ...admin import app_clients as app_client_admin
 from ...admin import pools as pool_admin
 from ...admin.client import CognitoAdminClient
 from ..config import (
+    public_values,
     ConfigError,
     RuntimeConfig,
     active_config_path,
@@ -29,11 +30,10 @@ from ..config import (
     write_config_file,
 )
 
-READ_ONLY_POLICY = CommandPolicy(supports_json=True, runtime_guard="exempt")
+READ_ONLY_POLICY = CommandPolicy(mutates_state=False, supports_json=True, runtime_guard="exempt")
 MUTATING_POLICY = CommandPolicy(mutates_state=True, runtime_guard="exempt")
-INTERACTIVE_MUTATING_POLICY = CommandPolicy(mutates_state=True, interactive=True, runtime_guard="exempt")
 READ_POLICY = READ_ONLY_POLICY
-READ_JSON_POLICY = CommandPolicy(mutates_state=True, supports_json=True)
+WRITE_JSON_POLICY = CommandPolicy(mutates_state=True, supports_json=True, runtime_guard="exempt")
 MUTATE_POLICY = MUTATING_POLICY
 
 
@@ -89,13 +89,6 @@ def _parse_attributes(values: list[str]) -> list[dict[str, str]]:
     return attributes
 
 
-def _resolve_callback_url(callback_url: str | None, port: int, callback_path: str) -> str:
-    if callback_url:
-        return callback_url
-    path = callback_path if callback_path.startswith("/") else f"/{callback_path}"
-    return f"http://localhost:{port}{path}"
-
-
 def _resolve_mfa_configuration(mfa: str) -> str:
     normalized = mfa.strip().lower()
     mapping = {"off": "OFF", "optional": "OPTIONAL", "required": "ON"}
@@ -125,36 +118,21 @@ def _resolve_google_client_details(
     google_client_secret: str | None,
     google_client_json: str | None,
 ) -> tuple[str, str]:
-    resolved_id = google_client_id
-    resolved_secret = google_client_secret
-
-    if google_client_json and (not resolved_id or not resolved_secret):
+    if google_client_json:
+        if google_client_id or google_client_secret:
+            raise typer.BadParameter("Choose a Google client JSON file or explicit credentials")
         try:
-            payload = json.loads(Path(google_client_json).read_text(encoding="utf-8"))
-            node = payload.get("web") or payload.get("installed") or {}
-            resolved_id = resolved_id or node.get("client_id")
-            resolved_secret = resolved_secret or node.get("client_secret")
-        except Exception as exc:
-            ccyo_out.info(f"[red]✗[/red]  Failed to read Google client JSON: {exc}")
-            raise typer.Exit(1)
-
-    if not resolved_id or not resolved_secret:
-        try:
-            values = load_config_file(active_config_path(), require_required_keys=True)
-            resolved_id = resolved_id or values.get("GOOGLE_CLIENT_ID")
-            resolved_secret = resolved_secret or values.get("GOOGLE_CLIENT_SECRET")
-        except ConfigError:
-            pass
-
-    if not resolved_id or not resolved_secret:
-        ccyo_out.info("[red]✗[/red]  Google OAuth client details missing")
-        ccyo_out.info(
-            "   Provide --google-client-id/--google-client-secret, or --google-client-json, "
-            "or store GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the active config file"
-        )
-        raise typer.Exit(1)
-
-    return resolved_id, resolved_secret
+            node = json.loads(Path(google_client_json).read_text(encoding="utf-8"))["web"]
+            google_client_id, google_client_secret = node["client_id"], node["client_secret"]
+        except (OSError, ValueError, KeyError, TypeError):
+            raise typer.BadParameter("Cannot read Google web client credentials") from None
+    elif google_client_id is None and google_client_secret is None:
+        values = load_config_file(active_config_path())
+        google_client_id = values.get("GOOGLE_CLIENT_ID")
+        google_client_secret = values.get("GOOGLE_CLIENT_SECRET")
+    if not google_client_id or not google_client_secret:
+        raise typer.BadParameter("Supply both Google client values from a single source")
+    return google_client_id, google_client_secret
 
 
 def _resolve_cognito_domain(pool_info: dict[str, Any], region: str) -> str:
@@ -234,7 +212,8 @@ def _build_config_values(
 
 
 def _config_payload(path: Path, values: dict[str, str]) -> dict[str, Any]:
-    return {"config_path": str(path), "values": values}
+    public = public_values(values)
+    return {"config_path": str(path), "values": public}
 
 
 def _print_config(path: Path, values: dict[str, str], *, as_json: bool | None = None) -> None:
@@ -255,7 +234,6 @@ def _print_config(path: Path, values: dict[str, str], *, as_json: bool | None = 
         "COGNITO_CALLBACK_URL",
         "COGNITO_LOGOUT_URL",
         "GOOGLE_CLIENT_ID",
-        "GOOGLE_CLIENT_SECRET",
         "COGNITO_DOMAIN",
     ]:
         value = payload["values"].get(key)
@@ -265,10 +243,8 @@ def _print_config(path: Path, values: dict[str, str], *, as_json: bool | None = 
 
 def _handle_config_error(exc: Exception) -> None:
     path = active_config_path()
-    ccyo_out.info(f"[red]✗[/red]  {exc}")
-    ccyo_out.info(f"   Config path: [cyan]{path}[/cyan]")
-    ccyo_out.info("   Use [cyan]daycog config init[/cyan] to create the file.")
-    ccyo_out.info("   Override for one invocation with [cyan]daycog --config /path/to/config.yaml ...[/cyan]")
+    ccyo_out.error(str(exc))
+    ccyo_out.error(f"Selected file: {path}. Supply --config with the intended file.")
     raise SystemExit(1)
 
 
@@ -322,10 +298,10 @@ def _get_admin_client(
     )
     admin = CognitoAdminClient(
         region=runtime.aws_region,
-        aws_profile=runtime.aws_profile,
+        aws_profile=runtime.require_aws_profile(),
+        user_pool_id=runtime.values.get("COGNITO_USER_POOL_ID"),
+        app_client_id=runtime.values.get("COGNITO_APP_CLIENT_ID"),
     )
-    admin.user_pool_id = runtime.values.get("COGNITO_USER_POOL_ID") or admin.user_pool_id
-    admin.app_client_id = runtime.values.get("COGNITO_APP_CLIENT_ID") or admin.app_client_id
     return admin, runtime
 
 
@@ -370,9 +346,9 @@ def _describe_client(
         "client_id": str(details["ClientId"]),
         "client_name": str(details["ClientName"]),
     }
-    if callback_urls:
+    if len(callback_urls) == 1:
         normalized["callback_url"] = str(callback_urls[0])
-    if logout_urls:
+    if len(logout_urls) == 1:
         normalized["logout_url"] = str(logout_urls[0])
     return normalized
 
@@ -388,18 +364,9 @@ def _select_config_client(
         ccyo_out.info("[red]✗[/red]  Provide only one of: --client-name or --client-id")
         raise typer.Exit(1)
 
-    clients = app_client_admin.list_app_clients(admin, user_pool_id=pool_id)
-    if client_name or client_id:
-        return _describe_client(admin, pool_id, client_name=client_name, client_id=client_id)
-    if not clients:
-        return None
-    if len(clients) == 1:
-        return _describe_client(admin, pool_id, client_id=str(clients[0]["ClientId"]))
-
-    ccyo_out.info("[red]✗[/red]  Pool has multiple app clients; pass --client-name or --client-id")
-    for client in clients:
-        ccyo_out.info(f"   {client.get('ClientName', '')} ({client.get('ClientId', '')})")
-    raise typer.Exit(1)
+    if not (client_id or client_name):
+        raise typer.BadParameter("Supply --client-name or --client-id")
+    return _describe_client(admin, pool_id, client_name=client_name, client_id=client_id)
 
 
 def _resolve_config_values_from_aws(
@@ -432,9 +399,9 @@ def _resolve_config_values_from_aws(
         )
     except typer.Exit:
         raise
-    except Exception as exc:
-        ccyo_out.info(f"[red]✗[/red]  Error: {exc}")
-        raise typer.Exit(1)
+    except (ValueError, typer.BadParameter) as exc:
+        ccyo_out.error(str(exc))
+        raise typer.Exit(1) from None
 
     if not selected_client:
         ccyo_out.info("[red]✗[/red]  Pool has no app clients; a flat config file requires an app client")
@@ -479,7 +446,7 @@ def config_create(
     path = active_config_path()
     if path.exists():
         ccyo_out.info(f"[red]✗[/red]  Config file already exists: {path}")
-        ccyo_out.info("   Use [cyan]daycog auth-config update[/cyan] to refresh it.")
+        ccyo_out.info("   Use daycog auth-config update to refresh it.")
         raise typer.Exit(1)
 
     _, config_values = _resolve_config_values_from_aws(

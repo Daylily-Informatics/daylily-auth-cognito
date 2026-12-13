@@ -18,8 +18,9 @@ def generate_temporary_password() -> str:
         secrets.choice(string.ascii_uppercase),
         secrets.choice(string.ascii_lowercase),
         secrets.choice(string.digits),
+        secrets.choice("!#$%&*+-=?@"),
     ]
-    password += [secrets.choice(alphabet) for _ in range(9)]
+    password += [secrets.choice(alphabet) for _ in range(8)]
     secrets.SystemRandom().shuffle(password)
     return "".join(password)
 
@@ -30,11 +31,15 @@ def create_user(
     email: str,
     customer_id: str | None = None,
     temporary_password: str | None = None,
-    email_verified: bool = True,
+    email_verified: bool,
     suppress_message: bool = False,
     extra_attributes: list[dict[str, str]] | None = None,
 ) -> dict[str, Any]:
     admin.validate_email_domain(email)
+    if type(email_verified) is not bool:
+        raise ValueError("Choose email_verified explicitly")
+    if any(a["Name"] in {"email", "email_verified"} for a in extra_attributes or ()):
+        raise ValueError("Set email and verification through their dedicated arguments")
     attributes = [{"Name": "email", "Value": email}]
     if email_verified:
         attributes.append({"Name": "email_verified", "Value": "true"})
@@ -79,7 +84,10 @@ def list_users(
 
 
 def list_customer_users(admin: CognitoAdminClient, customer_id: str) -> list[dict[str, Any]]:
-    return list_users(admin, filter_expression=f'custom:customer_id = "{customer_id}"')
+    # Cognito cannot filter on a custom attribute server-side.
+    return [user for user in list_users(admin) if any(
+        a["Name"] == "custom:customer_id" and a["Value"] == customer_id for a in user.get("Attributes", [])
+    )]
 
 
 def set_user_attributes(admin: CognitoAdminClient, *, email: str, attributes: list[dict[str, str]]) -> None:
@@ -115,7 +123,9 @@ def delete_user(admin: CognitoAdminClient, *, email: str) -> bool:
     try:
         admin.cognito.admin_delete_user(UserPoolId=admin.require_user_pool_id(), Username=email)
         return True
-    except ClientError:
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] != "UserNotFoundException":
+            raise
         return False
 
 

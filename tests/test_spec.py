@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from daylily_auth_cognito.cli.spec import _validate_config_template, spec
+from daylily_auth_cognito.cli.spec import spec
+from daylily_auth_cognito.cli.config import validate_config_text
 
 
 class TestSpecValidator:
     def test_accepts_valid_flat_config(self) -> None:
-        errors = _validate_config_template(
+        errors = validate_config_text(
             """
 COGNITO_REGION: us-west-2
 COGNITO_USER_POOL_ID: us-west-2_pool
@@ -20,15 +21,15 @@ AWS_PROFILE: dev-profile
         assert errors == []
 
     def test_rejects_invalid_yaml_and_non_mapping(self) -> None:
-        invalid_yaml = _validate_config_template("COGNITO_REGION: [")
-        non_mapping = _validate_config_template("- just\n- a\n- list\n")
+        invalid_yaml = validate_config_text("COGNITO_REGION: [")
+        non_mapping = validate_config_text("- just\n- a\n- list\n")
 
         assert len(invalid_yaml) == 1
-        assert invalid_yaml[0].startswith("Invalid YAML:")
+        assert invalid_yaml[0].startswith("Invalid YAML")
         assert non_mapping == ["Config file must contain a top-level mapping."]
 
     def test_rejects_legacy_unknown_nonscalar_and_missing_keys(self) -> None:
-        errors = _validate_config_template(
+        errors = validate_config_text(
             """
 contexts: {}
 active_context: default
@@ -49,8 +50,8 @@ EXTRA_KEY: nope
         assert spec.dist_name == "daylily-auth-cognito"
         assert spec.config is not None
         assert spec.config.xdg_relative_path == "config.yaml"
-        assert spec.policy.profile == "platform-v2"
-        assert spec.plugins.explicit == ["daylily_auth_cognito.cli.plugins.register"]
+        assert spec.config.display is not None
+        assert spec.plugins.explicit == ("daylily_auth_cognito.cli.plugins.register",)
 
         template = spec.config.template_bytes.decode("utf-8")
         assert "COGNITO_REGION" in template

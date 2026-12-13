@@ -6,8 +6,11 @@ import typer
 from cli_core_yo import ccyo_out
 from cli_core_yo.registry import CommandRegistry
 from cli_core_yo.spec import CliSpec
+from cli_core_yo.runtime import get_context
 
-from daylily_auth_cognito.admin.app_clients import create_app_client, find_app_client, update_app_client_auth_flows
+from ..delivery import secret_destination
+
+from daylily_auth_cognito.admin.app_clients import ClientNotFound, create_app_client, find_app_client, update_app_client_auth_flows
 from daylily_auth_cognito.admin.pools import (
     delete_user_pool,
     ensure_user_pool,
@@ -21,11 +24,9 @@ from .config import (
     READ_POLICY,
     _build_config_values,
     _get_admin_client,
-    _get_client_id,
     _get_pool_id,
     _parse_csv,
     _parse_tags,
-    _resolve_callback_url,
     _resolve_mfa_configuration,
     _write_effective_config,
 )
@@ -43,6 +44,10 @@ def list_pools(
         require_profile=True,
     )
     pools = list_user_pools(admin)
+    if get_context().json_mode:
+        rows = [{"pool_id": p["Id"], "pool_name": p["Name"]} for p in pools]
+        ccyo_out.emit_json({"pools": rows, "total": len(rows)})
+        return
     ccyo_out.info(f"Cognito User Pools ({runtime.aws_region})")
     for pool in pools:
         ccyo_out.info(f"- {pool.get('Name', '')} ({pool.get('Id', '')})")
@@ -50,19 +55,15 @@ def list_pools(
 
 
 def setup(
-    pool_name: str = typer.Option("ursa-users", "--name", "-n", help="User pool name"),
-    client_name: str | None = typer.Option(None, "--client-name", help="App client name (default: <pool-name>-client)"),
+    pool_name: str = typer.Option(..., "--name", "-n", help="User pool name"),
+    client_name: str = typer.Option(..., "--client-name", help="Registered client name"),
     domain_prefix: str | None = typer.Option(
-        None, "--domain-prefix", help="Hosted UI domain prefix (default: pool name)"
+        None, "--domain-prefix", help="Explicit hosted login domain prefix"
     ),
     attach_domain: bool = typer.Option(
         True, "--attach-domain/--no-attach-domain", help="Attach/ensure Cognito Hosted UI domain"
     ),
-    port: int = typer.Option(8001, "--port", "-p", help="Server port for callback URL"),
-    callback_path: str = typer.Option(
-        "/auth/callback", "--callback-path", help="Callback path used with --port when --callback-url is not set"
-    ),
-    callback_url: str | None = typer.Option(None, "--callback-url", help="Full callback URL override"),
+    callback_url: str = typer.Option(..., "--callback-url", help="Registered callback URL"),
     logout_url: str | None = typer.Option(None, "--logout-url", help="Optional logout URL for app client"),
     profile: str | None = typer.Option(None, "--profile", help="AWS profile to use"),
     region: str | None = typer.Option(None, "--region", help="AWS region to use"),
@@ -70,7 +71,7 @@ def setup(
     autoprovision: bool = typer.Option(
         False, "--autoprovision", help="Reuse existing app client by --client-name when present"
     ),
-    generate_secret: bool = typer.Option(False, "--generate-secret", help="Create app client with a secret"),
+    secret_file: str | None = typer.Option(None, "--secret-file", help="New private file for a confidential client"),
     oauth_flows: str = typer.Option("code", "--oauth-flows", help="Comma-separated OAuth flows"),
     scopes: str = typer.Option("openid,email,profile", "--scopes", help="Comma-separated OAuth scopes"),
     idps: str = typer.Option("COGNITO", "--idp", help="Comma-separated identity providers"),
@@ -95,9 +96,11 @@ def setup(
     )
     resolved_profile = runtime.require_aws_profile()
     resolved_region = runtime.aws_region
-    resolved_client_name = client_name or f"{pool_name}-client"
-    resolved_domain_prefix = domain_prefix or pool_name
-    resolved_callback_url = _resolve_callback_url(callback_url, port, callback_path)
+    resolved_client_name = client_name
+    if attach_domain and not domain_prefix:
+        raise typer.BadParameter("Supply --domain-prefix or choose --no-attach-domain")
+    resolved_domain_prefix = domain_prefix
+    resolved_callback_url = callback_url
     resolved_oauth_flows = _parse_csv(oauth_flows)
     resolved_scopes = _parse_csv(scopes)
     resolved_idps = _parse_csv(idps)
@@ -105,7 +108,6 @@ def setup(
     resolved_mfa = _resolve_mfa_configuration(mfa)
     resolved_logout_urls = [logout_url] if logout_url else []
 
-    existing_pool = next((pool for pool in list_user_pools(admin) if pool.get("Name") == pool_name), None)
     resolved_pool = ensure_user_pool(
         admin,
         pool_name=pool_name,
@@ -118,7 +120,7 @@ def setup(
         tags=resolved_tags,
     )
     pool_id = resolved_pool["pool_id"]
-    if existing_pool:
+    if not resolved_pool["created"]:
         ccyo_out.info(f"User pool '{pool_name}' already exists")
     else:
         ccyo_out.info(f"Created user pool: {pool_name}")
@@ -128,9 +130,7 @@ def setup(
         current_domain = str(resolved_pool["pool_info"].get("Domain") or "")
         if current_domain:
             if current_domain != resolved_domain_prefix:
-                ccyo_out.info(
-                    f"Pool already has domain '{current_domain}' (requested '{resolved_domain_prefix}'). Keeping existing domain."
-                )
+                raise typer.BadParameter("Configured domain prefix differs from the selected pool")
             resolved_cognito_domain = f"{current_domain}.auth.{resolved_region}.amazoncognito.com"
         else:
             resolved_cognito_domain = ensure_user_pool_domain(
@@ -141,28 +141,31 @@ def setup(
     existing_client = None
     try:
         existing_client = find_app_client(admin, user_pool_id=pool_id, client_name=resolved_client_name)
-    except ValueError:
+    except ClientNotFound:
         existing_client = None
 
     if existing_client and autoprovision:
         client_details = {"ClientId": existing_client["client_id"], "ClientName": existing_client["client_name"]}
-        admin.app_client_id = existing_client["client_id"]
+        if secret_file is not None:
+            raise typer.BadParameter("Cannot issue a new secret while reusing a client")
         ccyo_out.info(f"Reusing app client '{resolved_client_name}': {existing_client['client_id']}")
     else:
-        client_details = create_app_client(
-            admin,
-            client_name=resolved_client_name,
-            user_pool_id=pool_id,
-            generate_secret=generate_secret,
-            explicit_auth_flows=None,
-            allowed_oauth_flows=resolved_oauth_flows,
-            allowed_oauth_scopes=resolved_scopes,
-            allowed_oauth_flows_user_pool_client=True,
-            callback_urls=[resolved_callback_url],
-            logout_urls=resolved_logout_urls,
-            supported_identity_providers=resolved_idps,
-            reuse_if_exists=autoprovision,
-        )
+        with secret_destination(secret_file) as deliver:
+            client_details = create_app_client(
+                admin,
+                client_name=resolved_client_name,
+                user_pool_id=pool_id,
+                generate_secret=secret_file is not None,
+                secret_handler=deliver,
+                explicit_auth_flows=None,
+                allowed_oauth_flows=resolved_oauth_flows,
+                allowed_oauth_scopes=resolved_scopes,
+                allowed_oauth_flows_user_pool_client=True,
+                callback_urls=[resolved_callback_url],
+                logout_urls=resolved_logout_urls,
+                supported_identity_providers=resolved_idps,
+                reuse_if_exists=autoprovision,
+            )
         if not existing_client:
             ccyo_out.info(f"Created app client: {client_details['ClientId']}")
 
@@ -235,18 +238,14 @@ def teardown(
     pool_name: str | None = typer.Option(None, "--name", "-n", help="Pool name to delete"),
     force: bool = typer.Option(False, "--force", "-f", help="Skip confirmation"),
 ) -> None:
-    pool_id = None
-    try:
-        pool_id = _get_pool_id()
-    except SystemExit:
-        pool_id = None
-    delete_pool(pool_name=pool_name, pool_id=pool_id, force=force)
+    delete_pool(
+        pool_name=pool_name, pool_id=_get_pool_id(), profile=None, region=None,
+        force=force, delete_domain_first=False,
+    )
 
 
 def fix_auth_flows() -> None:
     admin, _runtime = _get_admin_client(require_profile=True)
-    admin.user_pool_id = _get_pool_id()
-    admin.app_client_id = _get_client_id()
     update_kwargs = update_app_client_auth_flows(admin)
     ccyo_out.info(f"Enabled auth flows on app client {update_kwargs['ClientId']}")
 

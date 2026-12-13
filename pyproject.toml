@@ -1,11 +1,11 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel", "setuptools-scm>=8.0"]
+requires = ["setuptools>=77.0.3", "wheel", "setuptools-scm>=8.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "daylily-auth-cognito"
 dynamic = ["version"]
-description = "Shared Cognito authentication library for FastAPI + Jinja2 web apps"
+description = "Verified Cognito authentication and provider-neutral server-side sessions"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
@@ -14,7 +14,6 @@ authors = [
 ]
 keywords = ["aws", "cognito", "authentication", "fastapi", "jwt", "oauth2"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
 
     "Operating System :: OS Independent",
@@ -26,18 +25,18 @@ classifiers = [
     "Topic :: Internet :: WWW/HTTP :: Session",
     "Typing :: Typed",
 ]
-dependencies = [
-    "boto3>=1.26.0",
-    "cli-core-yo==2.1.1",
-    "fastapi>=0.104.0",
-    "itsdangerous>=2.1.0",
-    "PyYAML>=6.0",
-    "python-jose[cryptography]>=3.3.0",
-    "typer>=0.9.0",
-    "rich>=13.0.0",
-]
+dependencies = ["python-jose[cryptography]>=3.5.0"]
 
 [project.optional-dependencies]
+web = ["fastapi>=0.115.0", "starlette>=0.40.0"]
+admin = ["boto3>=1.40.0"]
+cli = [
+    "boto3>=1.40.0",
+    "cli-core-yo==3.0.0",
+    "PyYAML>=6.0",
+    "typer>=0.21.0,<0.22.0",
+    "rich>=14,<15",
+]
 dev = [
     "bandit[toml]>=1.8.0",
     "build>=1.2.0",
@@ -54,13 +53,18 @@ daycog = "daylily_auth_cognito.cli.main:main"
 [project.urls]
 Homepage = "https://github.com/Daylily-Informatics/daylily-auth-cognito"
 Repository = "https://github.com/Daylily-Informatics/daylily-auth-cognito"
+Documentation = "https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.0.0/docs/README.md"
+Migration = "https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.0.0/MIGRATING_TO_3_0_0.md"
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["daylily_auth_cognito*"]
 
+[tool.setuptools.package-data]
+daylily_auth_cognito = ["py.typed"]
+
 [tool.ruff]
-target-version = "py310"
+target-version = "py312"
 line-length = 120
 
 [tool.ruff.lint]
