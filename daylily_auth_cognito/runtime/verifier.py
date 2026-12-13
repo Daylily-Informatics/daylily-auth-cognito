@@ -47,14 +47,14 @@ class CognitoTokenVerifier:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="ID token is required")
         try:
             claims = verify_token_with_jwks(
-                token, self.region, self.user_pool_id, cache=self.cache, audience=self.app_client_id,
+                token,
+                self.region,
+                self.user_pool_id,
+                cache=self.cache,
+                audience=self.app_client_id,
                 access_token=access_token,
             )
-            if (
-                claims.get("token_use") != "id"
-                or claims.get("aud") != self.app_client_id
-                or not claims.get("sub")
-            ):
+            if claims.get("token_use") != "id" or claims.get("aud") != self.app_client_id or not claims.get("sub"):
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid ID token")
             expiration = claims.get("exp")
             if not isinstance(expiration, (int, float)) or expiration <= time.time():
@@ -64,9 +64,7 @@ class CognitoTokenVerifier:
             raise
         except (KeyError, RuntimeError, JWTError) as exc:
             LOGGER.warning("ID token rejected by verification: %s", type(exc).__name__)
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid ID token"
-            ) from exc
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid ID token") from exc
 
     def verify_token(self, token: str, *, verify_signature: bool = True) -> dict[str, Any]:
         if jwt is None:
