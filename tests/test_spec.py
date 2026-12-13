@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from daylily_auth_cognito.cli.spec import spec
 from daylily_auth_cognito.cli.config import validate_config_text
+from daylily_auth_cognito.cli.spec import spec
 
 
 class TestSpecValidator:

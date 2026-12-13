@@ -190,8 +190,11 @@ class SignedCookieSessions(_SessionPolicy):
 
     def _seal(self, record: Session) -> str:
         payload = {
-            "iss": record.identity.issuer, "sub": record.identity.subject,
-            "iat": record.issued_at, "exp": record.expires_at, "nonce": secrets.token_urlsafe(16),
+            "iss": record.identity.issuer,
+            "sub": record.identity.subject,
+            "iat": record.issued_at,
+            "exp": record.expires_at,
+            "nonce": secrets.token_urlsafe(16),
         }
         body = _encode(json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
         value = f"v1.{body}.{self._tag(body)}"

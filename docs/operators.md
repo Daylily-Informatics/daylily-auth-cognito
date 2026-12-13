@@ -8,6 +8,7 @@ Use `daylily-auth-cognito[admin]` for programmatic administration. Install `dayl
 from daylily_auth_cognito.admin import CognitoAdminClient
 from daylily_auth_cognito.admin.users import list_users
 
+
 def candidates(cognito, region, pool_id):
     admin = CognitoAdminClient(region=region, user_pool_id=pool_id, client=cognito)
     return list_users(admin, filter_expression='email = "user@example.org"')
@@ -20,15 +21,20 @@ Treat zero matches as absent. For one result inspect the identity before acting.
 ```python
 from daylily_auth_cognito.admin.app_clients import create_m2m_app_client, update_app_client
 
+
 def provision_machine(admin, vault):
     return create_m2m_app_client(
-        admin, client_name="reports-worker", scopes=["reports/read"],
+        admin,
+        client_name="reports-worker",
+        scopes=["reports/read"],
         secret_handler=vault.store_client_secret,
     )
 
+
 def change_logout(admin, registered_client_id):
     return update_app_client(
-        admin, client_id=registered_client_id,
+        admin,
+        client_id=registered_client_id,
         overrides={"LogoutURLs": ["https://reports.example.org/signed-out"]},
     )
 ```
@@ -43,11 +49,14 @@ When a secret handler fails, the remote client may already exist. Resolve that o
 from daylily_auth_cognito.admin.passwords import forgot_password, confirm_forgot_password
 from daylily_auth_cognito.admin.users import create_user
 
+
 def invite(admin, email):
     return create_user(admin, email=email, email_verified=False, suppress_message=False)
 
+
 def request_recovery(admin, email):
     forgot_password(admin, email=email)
+
 
 def complete_recovery(admin, email, code, new_password):
     confirm_forgot_password(admin, email=email, confirmation_code=code, new_password=new_password)

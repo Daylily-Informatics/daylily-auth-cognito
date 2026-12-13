@@ -6,7 +6,6 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from ..errors import Unavailable
-
 from .client import CognitoAdminClient
 
 MUTABLE_USER_POOL_CLIENT_FIELDS = (
@@ -74,10 +73,7 @@ def build_user_pool_client_update_request(
 def list_app_clients(admin: CognitoAdminClient, *, user_pool_id: str | None = None) -> list[dict[str, str]]:
     pool_id = user_pool_id or admin.require_user_pool_id()
     paginator = admin.cognito.get_paginator("list_user_pool_clients")
-    return [
-        client for page in paginator.paginate(UserPoolId=pool_id)
-        for client in page.get("UserPoolClients", [])
-    ]
+    return [client for page in paginator.paginate(UserPoolId=pool_id) for client in page.get("UserPoolClients", [])]
 
 
 class ClientNotFound(ValueError):
@@ -95,9 +91,11 @@ def find_app_client(
     clients = list_app_clients(admin, user_pool_id=pool_id)
     if not client_id and not client_name:
         raise ValueError("Supply an app client ID or name")
-    matches = [item for item in clients
-               if (not client_id or item["ClientId"] == client_id)
-               and (not client_name or item["ClientName"] == client_name)]
+    matches = [
+        item
+        for item in clients
+        if (not client_id or item["ClientId"] == client_id) and (not client_name or item["ClientName"] == client_name)
+    ]
     if not matches:
         raise ClientNotFound(f"App client not found: {client_id or client_name}")
     if len(matches) != 1:
@@ -154,16 +152,18 @@ def create_app_client(
     reuse_if_exists: bool = False,
 ) -> dict[str, Any]:
     pool_id = user_pool_id or admin.require_user_pool_id()
-    matching = [item for item in list_app_clients(admin, user_pool_id=pool_id)
-                if item["ClientName"] == client_name]
+    matching = [item for item in list_app_clients(admin, user_pool_id=pool_id) if item["ClientName"] == client_name]
     if matching:
         if len(matching) != 1 or not reuse_if_exists:
             raise ValueError(f"App client already exists: {client_name}")
         if generate_secret or secret_handler is not None:
             raise ValueError("Cannot issue a new secret for an existing client")
-        return _public_client(admin.cognito.describe_user_pool_client(
-            UserPoolId=pool_id, ClientId=matching[0]["ClientId"],
-        )["UserPoolClient"])
+        return _public_client(
+            admin.cognito.describe_user_pool_client(
+                UserPoolId=pool_id,
+                ClientId=matching[0]["ClientId"],
+            )["UserPoolClient"]
+        )
     if generate_secret != (secret_handler is not None) or (generate_secret and not callable(secret_handler)):
         raise ValueError("Supply a secret handler exactly when generating a client secret")
     attributes = {}

@@ -14,16 +14,21 @@ def test_host_and_logout_contract(signed):
     provider = Cognito(verifier=verifier, domain="login.example.test")
     url = provider.logout_url(logout_uri="https://app.example.test/signed-out")
     assert parse_qs(urlsplit(url).query) == {
-        "client_id": ["client"], "logout_uri": ["https://app.example.test/signed-out"],
+        "client_id": ["client"],
+        "logout_uri": ["https://app.example.test/signed-out"],
     }
 
 
 def test_browser_binding_return_path_and_fresh_challenge(signed, tmp_path):
     verifier, _ = signed
     login = Login(
-        name="native", provider=Cognito(verifier=verifier, domain="login.example.test"),
-        transactions=Store(tmp_path / "app.db"), lifetime=60, callback_url="https://app.example.test/callback",
-        scopes=("openid",), resolve=lambda identity: None,
+        name="native",
+        provider=Cognito(verifier=verifier, domain="login.example.test"),
+        transactions=Store(tmp_path / "app.db"),
+        lifetime=60,
+        callback_url="https://app.example.test/callback",
+        scopes=("openid",),
+        resolve=lambda identity: None,
     )
     for path in ("//other.test", "https://other.test", "/%2fother.test", "/%5cother.test"):
         with pytest.raises(ValueError):

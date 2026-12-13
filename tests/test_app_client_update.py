@@ -80,7 +80,9 @@ def test_create_m2m_app_client_delivers_secret_separately() -> None:
     admin = _admin(cognito)
 
     delivered = []
-    created = create_m2m_app_client(admin, client_name="worker-app", scopes=["api/read"], secret_handler=delivered.append)
+    created = create_m2m_app_client(
+        admin, client_name="worker-app", scopes=["api/read"], secret_handler=delivered.append
+    )
 
     assert created["ClientId"] == "m2m-client-123"
     assert delivered == ["secret-123"]

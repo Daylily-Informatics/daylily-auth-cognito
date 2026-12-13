@@ -85,9 +85,11 @@ def list_users(
 
 def list_customer_users(admin: CognitoAdminClient, customer_id: str) -> list[dict[str, Any]]:
     # Cognito cannot filter on a custom attribute server-side.
-    return [user for user in list_users(admin) if any(
-        a["Name"] == "custom:customer_id" and a["Value"] == customer_id for a in user.get("Attributes", [])
-    )]
+    return [
+        user
+        for user in list_users(admin)
+        if any(a["Name"] == "custom:customer_id" and a["Value"] == customer_id for a in user.get("Attributes", []))
+    ]
 
 
 def set_user_attributes(admin: CognitoAdminClient, *, email: str, attributes: list[dict[str, str]]) -> None:

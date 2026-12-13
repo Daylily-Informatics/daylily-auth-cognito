@@ -5,12 +5,15 @@ from __future__ import annotations
 import typer
 from cli_core_yo import ccyo_out
 from cli_core_yo.registry import CommandRegistry
-from cli_core_yo.spec import CliSpec
 from cli_core_yo.runtime import get_context
+from cli_core_yo.spec import CliSpec
 
-from ..delivery import secret_destination
-
-from daylily_auth_cognito.admin.app_clients import ClientNotFound, create_app_client, find_app_client, update_app_client_auth_flows
+from daylily_auth_cognito.admin.app_clients import (
+    ClientNotFound,
+    create_app_client,
+    find_app_client,
+    update_app_client_auth_flows,
+)
 from daylily_auth_cognito.admin.pools import (
     delete_user_pool,
     ensure_user_pool,
@@ -19,6 +22,7 @@ from daylily_auth_cognito.admin.pools import (
     resolve_pool,
 )
 
+from ..delivery import secret_destination
 from .config import (
     MUTATE_POLICY,
     READ_POLICY,
@@ -57,9 +61,7 @@ def list_pools(
 def setup(
     pool_name: str = typer.Option(..., "--name", "-n", help="User pool name"),
     client_name: str = typer.Option(..., "--client-name", help="Registered client name"),
-    domain_prefix: str | None = typer.Option(
-        None, "--domain-prefix", help="Explicit hosted login domain prefix"
-    ),
+    domain_prefix: str | None = typer.Option(None, "--domain-prefix", help="Explicit hosted login domain prefix"),
     attach_domain: bool = typer.Option(
         True, "--attach-domain/--no-attach-domain", help="Attach/ensure Cognito Hosted UI domain"
     ),
@@ -239,8 +241,12 @@ def teardown(
     force: bool = typer.Option(False, "--force", "-f", help="Skip confirmation"),
 ) -> None:
     delete_pool(
-        pool_name=pool_name, pool_id=_get_pool_id(), profile=None, region=None,
-        force=force, delete_domain_first=False,
+        pool_name=pool_name,
+        pool_id=_get_pool_id(),
+        profile=None,
+        region=None,
+        force=force,
+        delete_domain_first=False,
     )
 
 

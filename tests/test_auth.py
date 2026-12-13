@@ -11,10 +11,9 @@ from unittest import mock
 import pytest
 from botocore.exceptions import ClientError
 
-from daylily_auth_cognito.errors import AccessDenied
-
 from daylily_auth_cognito.admin import federation, passwords, pools, users
 from daylily_auth_cognito.admin.client import CognitoAdminClient
+from daylily_auth_cognito.errors import AccessDenied
 from daylily_auth_cognito.policy.email_domains import DomainValidator
 
 
@@ -127,7 +126,9 @@ def test_password_challenges_remain_server_side() -> None:
     assert first.name == "NEW_PASSWORD_REQUIRED"
     assert "private" not in repr(first)
     second = flow.respond_to_new_password_challenge(
-        username="user@example.test", new_password="replacement", session=first.session,
+        username="user@example.test",
+        new_password="replacement",
+        session=first.session,
     )
     assert second.name == "SOFTWARE_TOKEN_MFA"
     assert provider.admin_initiate_auth.call_args.kwargs["AuthParameters"]["SECRET_HASH"]
@@ -170,14 +171,15 @@ def test_password_mutation_helpers_delegate_to_cognito() -> None:
 
 def test_ensure_google_federation_creates_provider_and_updates_app_client() -> None:
     cognito = mock.Mock()
-    cognito.get_paginator.return_value.paginate.return_value = [{
-        "UserPoolClients": [{"ClientId": "client-123", "ClientName": "web-client"}]
-    }]
+    cognito.get_paginator.return_value.paginate.return_value = [
+        {"UserPoolClients": [{"ClientId": "client-123", "ClientName": "web-client"}]}
+    ]
     cognito.describe_user_pool_client.return_value = {
         "UserPoolClient": {"SupportedIdentityProviders": ["COGNITO"], "ClientName": "web-client"}
     }
     cognito.describe_identity_provider.side_effect = ClientError(
-        {"Error": {"Code": "ResourceNotFoundException"}}, "DescribeIdentityProvider",
+        {"Error": {"Code": "ResourceNotFoundException"}},
+        "DescribeIdentityProvider",
     )
     admin = _admin(cognito)
 

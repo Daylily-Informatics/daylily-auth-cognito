@@ -5,6 +5,13 @@ from .google import Google
 from .oauth import Cognito
 
 __all__ = [
-    "AcceptedIdentity", "Cognito", "CompletedLogin", "Credentials", "Google", "Login", "PendingLogin",
-    "Transaction", "TransactionStore",
+    "AcceptedIdentity",
+    "Cognito",
+    "CompletedLogin",
+    "Credentials",
+    "Google",
+    "Login",
+    "PendingLogin",
+    "Transaction",
+    "TransactionStore",
 ]

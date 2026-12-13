@@ -63,9 +63,7 @@ def add_google_idp(
 def setup_with_google(
     pool_name: str = typer.Option(..., "--name", "-n", help="User pool name"),
     client_name: str = typer.Option(..., "--client-name", help="Registered client name"),
-    domain_prefix: str | None = typer.Option(
-        None, "--domain-prefix", help="Explicit hosted login domain prefix"
-    ),
+    domain_prefix: str | None = typer.Option(None, "--domain-prefix", help="Explicit hosted login domain prefix"),
     attach_domain: bool = typer.Option(
         True, "--attach-domain/--no-attach-domain", help="Attach/ensure Cognito Hosted UI domain"
     ),

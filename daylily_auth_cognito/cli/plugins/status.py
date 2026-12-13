@@ -70,9 +70,7 @@ def status() -> None:
         plugin_config._print_rich(table)
         if not pool_id or not client_id:
             ccyo_out.info("\nCognito not fully configured")
-            ccyo_out.info(
-                "   Populate the active config file via daycog setup or daycog auth-config create"
-            )
+            ccyo_out.info("   Populate the active config file via daycog setup or daycog auth-config create")
     except Exception as exc:
         if isinstance(exc, typer.Exit):
             raise

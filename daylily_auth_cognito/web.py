@@ -32,6 +32,7 @@ def bearer_dependency[T: (VerifiedAccess, VerifiedMachine)](
     verify: Callable[[str], T],
 ) -> Callable[[Request], T]:
     """Bind one purpose-specific verifier and the service's required scopes."""
+
     def dependency(request: Request) -> T:
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
         try:
@@ -98,7 +99,9 @@ class Browser:
         state = request.query_params.get("state", "")
         name = self._transaction_cookie(state)
         result = login.finish(
-            state=state, binding=request.cookies.get(name, ""), code=request.query_params.get("code", ""),
+            state=state,
+            binding=request.cookies.get(name, ""),
+            code=request.query_params.get("code", ""),
         )
         response = RedirectResponse(result.return_path, status_code=303)
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -107,7 +110,12 @@ class Browser:
         return response
 
     def establish(
-        self, request: Request, response: Response, identity: Subject, *, grant_reference: str | None = None,
+        self,
+        request: Request,
+        response: Response,
+        identity: Subject,
+        *,
+        grant_reference: str | None = None,
     ) -> None:
         """Call after the application has authenticated the broker handoff or direct login."""
         self._revoke_stored_session(request)

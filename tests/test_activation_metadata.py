@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_activate_uses_editable_operator_and_web_extras():
     source = (ROOT / "activate").read_text()
-    assert '[dev,web,cli]' in source
+    assert "[dev,web,cli]" in source
     assert "SETUPTOOLS_SCM_PRETEND_VERSION" not in source
     assert "../cli-core-yo" not in source
 

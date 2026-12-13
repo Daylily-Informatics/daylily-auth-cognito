@@ -15,10 +15,13 @@ from daylily_auth_cognito.runtime import CognitoVerifier
 def signed(monkeypatch):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     private = key.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
     )
     public = key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo,
+        serialization.Encoding.PEM,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
     )
     verifier = CognitoVerifier(region="us-west-2", user_pool_id="us-west-2_Example", client_id="client")
     monkeypatch.setattr(verifier.keys, "get_key", Mock(return_value=public))

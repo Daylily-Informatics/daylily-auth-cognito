@@ -19,7 +19,7 @@ from daylily_auth_cognito.admin.app_clients import (
 from daylily_auth_cognito.admin.pools import find_user_pool_id_by_name
 
 from ..delivery import secret_destination
-from .config import MUTATE_POLICY, WRITE_JSON_POLICY, READ_POLICY, _get_admin_client, _parse_csv
+from .config import MUTATE_POLICY, READ_POLICY, WRITE_JSON_POLICY, _get_admin_client, _parse_csv
 
 
 def list_apps(
@@ -118,7 +118,11 @@ def add_m2m_app(
         if deliver is None:
             raise typer.BadParameter("A secret file is required")
         created = create_m2m_app_client(
-            admin, client_name=app_name, scopes=resolved_scopes, user_pool_id=pool_id, secret_handler=deliver,
+            admin,
+            client_name=app_name,
+            scopes=resolved_scopes,
+            user_pool_id=pool_id,
+            secret_handler=deliver,
         )
     payload = {
         "pool_id": pool_id,

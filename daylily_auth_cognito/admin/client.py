@@ -11,9 +11,7 @@ from typing import Any
 import boto3
 
 from daylily_auth_cognito.errors import AccessDenied
-
 from daylily_auth_cognito.policy.email_domains import EmailDomainPolicy
-
 
 
 @dataclass

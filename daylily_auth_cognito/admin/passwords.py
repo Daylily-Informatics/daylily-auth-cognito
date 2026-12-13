@@ -10,7 +10,6 @@ from ..browser.flow import AcceptedIdentity, Credentials, _accept
 from ..errors import InvalidCredentials
 from ..runtime import CognitoVerifier, VerifiedIdentity
 from ..sessions import Subject
-
 from .client import CognitoAdminClient
 
 
@@ -52,7 +51,8 @@ class PasswordFlow:
         if not data.get("IdToken") or not data.get("AccessToken"):
             raise InvalidCredentials("Missing token pair")
         verifier = CognitoVerifier(
-            region=self.admin.region, user_pool_id=self.admin.require_user_pool_id(),
+            region=self.admin.region,
+            user_pool_id=self.admin.require_user_pool_id(),
             client_id=self.admin.require_app_client_id(),
         )
         identity = verifier.verify_id(data["IdToken"], access_token=data["AccessToken"])
@@ -60,9 +60,16 @@ class PasswordFlow:
         if identity.subject != access.subject:
             raise InvalidCredentials("Token subjects differ")
         return _accept(
-            identity, {"id_token": data["IdToken"], "access_token": data["AccessToken"],
-                       "refresh_token": data.get("RefreshToken"), "expires_in": data.get("ExpiresIn")},
-            (identity.issuer, verifier.client_id), self.resolve, self.credential_handler,
+            identity,
+            {
+                "id_token": data["IdToken"],
+                "access_token": data["AccessToken"],
+                "refresh_token": data.get("RefreshToken"),
+                "expires_in": data.get("ExpiresIn"),
+            },
+            (identity.issuer, verifier.client_id),
+            self.resolve,
+            self.credential_handler,
         )
 
     def authenticate(self, *, email: str, password: str) -> Challenge | AcceptedIdentity:
@@ -70,21 +77,34 @@ class PasswordFlow:
         params = {"USERNAME": email, "PASSWORD": password}
         if self.admin.app_client_secret:
             params["SECRET_HASH"] = self.admin.compute_secret_hash(email)
-        return self._result(self.admin.cognito.admin_initiate_auth(
-            UserPoolId=self.admin.require_user_pool_id(), ClientId=self.admin.require_app_client_id(),
-            AuthFlow="ADMIN_USER_PASSWORD_AUTH", AuthParameters=params,
-        ))
+        return self._result(
+            self.admin.cognito.admin_initiate_auth(
+                UserPoolId=self.admin.require_user_pool_id(),
+                ClientId=self.admin.require_app_client_id(),
+                AuthFlow="ADMIN_USER_PASSWORD_AUTH",
+                AuthParameters=params,
+            )
+        )
 
     def respond_to_new_password_challenge(
-        self, *, username: str, new_password: str, session: str,
+        self,
+        *,
+        username: str,
+        new_password: str,
+        session: str,
     ) -> Challenge | AcceptedIdentity:
         answers = {"USERNAME": username, "NEW_PASSWORD": new_password}
         if self.admin.app_client_secret:
             answers["SECRET_HASH"] = self.admin.compute_secret_hash(username)
-        return self._result(self.admin.cognito.admin_respond_to_auth_challenge(
-            UserPoolId=self.admin.require_user_pool_id(), ClientId=self.admin.require_app_client_id(),
-            ChallengeName="NEW_PASSWORD_REQUIRED", ChallengeResponses=answers, Session=session,
-        ))
+        return self._result(
+            self.admin.cognito.admin_respond_to_auth_challenge(
+                UserPoolId=self.admin.require_user_pool_id(),
+                ClientId=self.admin.require_app_client_id(),
+                ChallengeName="NEW_PASSWORD_REQUIRED",
+                ChallengeResponses=answers,
+                Session=session,
+            )
+        )
 
 
 def _recovery(admin: CognitoAdminClient, email: str) -> dict[str, str]:
@@ -100,10 +120,16 @@ def forgot_password(admin: CognitoAdminClient, *, email: str) -> None:
 
 
 def confirm_forgot_password(
-    admin: CognitoAdminClient, *, email: str, confirmation_code: str, new_password: str,
+    admin: CognitoAdminClient,
+    *,
+    email: str,
+    confirmation_code: str,
+    new_password: str,
 ) -> None:
     admin.cognito.confirm_forgot_password(
-        **_recovery(admin, email), ConfirmationCode=confirmation_code, Password=new_password,
+        **_recovery(admin, email),
+        ConfirmationCode=confirmation_code,
+        Password=new_password,
     )
 
 

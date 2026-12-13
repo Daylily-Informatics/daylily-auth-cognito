@@ -27,9 +27,14 @@ class Store:
     def put(self, key: str, transaction: Transaction) -> None:
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("DELETE FROM logins WHERE expiry <= ?", (int(time.time()),))
-            db.execute("INSERT INTO logins VALUES (?, ?, ?)", (
-                key, json.dumps(asdict(transaction)), transaction.expires_at,
-            ))
+            db.execute(
+                "INSERT INTO logins VALUES (?, ?, ?)",
+                (
+                    key,
+                    json.dumps(asdict(transaction)),
+                    transaction.expires_at,
+                ),
+            )
 
     def take(self, key: str) -> Transaction | None:
         with closing(sqlite3.connect(self.path)) as db, db:
@@ -43,14 +48,20 @@ class Store:
     def create(self, key: str, record: Session) -> None:
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("DELETE FROM sessions WHERE expiry <= ?", (int(time.time()),))
-            db.execute("INSERT INTO sessions VALUES (?, ?, ?)", (
-                key, json.dumps(asdict(record)), record.expires_at,
-            ))
+            db.execute(
+                "INSERT INTO sessions VALUES (?, ?, ?)",
+                (
+                    key,
+                    json.dumps(asdict(record)),
+                    record.expires_at,
+                ),
+            )
 
     def get(self, key: str) -> Session | None:
         with closing(sqlite3.connect(self.path)) as db:
             row = db.execute(
-                "SELECT data FROM sessions WHERE id = ? AND expiry > ?", (key, int(time.time())),
+                "SELECT data FROM sessions WHERE id = ? AND expiry > ?",
+                (key, int(time.time())),
             ).fetchone()
         if row is None:
             return None

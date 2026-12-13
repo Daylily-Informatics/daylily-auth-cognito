@@ -38,7 +38,10 @@ def test_merge_unique_strings_preserves_order_and_uniqueness() -> None:
 
 def test_list_find_and_describe_app_clients() -> None:
     cognito = mock.Mock()
-    cognito.get_paginator.return_value.paginate.return_value = [{"UserPoolClients": []}, {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]}]
+    cognito.get_paginator.return_value.paginate.return_value = [
+        {"UserPoolClients": []},
+        {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]},
+    ]
     cognito.describe_user_pool_client.return_value = {
         "UserPoolClient": {
             "ClientName": "alpha",
@@ -70,9 +73,16 @@ def test_find_and_describe_raise_when_client_missing() -> None:
 
 def test_create_app_client_covers_duplicate_and_reuse_paths() -> None:
     cognito = mock.Mock()
-    cognito.get_paginator.return_value.paginate.return_value = [{"UserPoolClients": []}, {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]}]
+    cognito.get_paginator.return_value.paginate.return_value = [
+        {"UserPoolClients": []},
+        {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]},
+    ]
     cognito.describe_user_pool_client.return_value = {
-        "UserPoolClient": {"ClientId": "client-a", "ClientName": "alpha", "CallbackURLs": ["https://app.example.test/callback"]}
+        "UserPoolClient": {
+            "ClientId": "client-a",
+            "ClientName": "alpha",
+            "CallbackURLs": ["https://app.example.test/callback"],
+        }
     }
     admin = _admin(cognito)
 
@@ -124,7 +134,10 @@ def test_create_app_client_sets_default_fields_and_secret_state() -> None:
 
 def test_create_m2m_and_update_and_delete_app_client_cover_state_reset() -> None:
     cognito = mock.Mock()
-    cognito.get_paginator.return_value.paginate.return_value = [{"UserPoolClients": []}, {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]}]
+    cognito.get_paginator.return_value.paginate.return_value = [
+        {"UserPoolClients": []},
+        {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]},
+    ]
     cognito.describe_user_pool_client.return_value = {
         "UserPoolClient": {
             "ClientName": "alpha",
@@ -158,7 +171,10 @@ def test_create_m2m_and_update_and_delete_app_client_cover_state_reset() -> None
 
 def test_delete_app_client_accepts_client_name_lookup_and_missing_id_uses_admin_default() -> None:
     cognito = mock.Mock()
-    cognito.get_paginator.return_value.paginate.return_value = [{"UserPoolClients": []}, {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]}]
+    cognito.get_paginator.return_value.paginate.return_value = [
+        {"UserPoolClients": []},
+        {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]},
+    ]
     admin = _admin(cognito)
 
     assert delete_app_client(admin, client_name="alpha") is True

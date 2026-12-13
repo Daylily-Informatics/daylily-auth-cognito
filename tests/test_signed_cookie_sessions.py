@@ -24,8 +24,11 @@ COOKIE = "__Host-reports"
 @pytest.fixture
 def backend():
     return SignedCookieSessions(
-        signing_key=secrets.token_bytes(32), scope="reports.staff", lifetime=60,
-        absolute_lifetime=100, authorize=lambda record: record.identity == ACTOR,
+        signing_key=secrets.token_bytes(32),
+        scope="reports.staff",
+        lifetime=60,
+        absolute_lifetime=100,
+        authorize=lambda record: record.identity == ACTOR,
     )
 
 
@@ -34,8 +37,14 @@ def test_explicit_configuration(backend):
         Browser(cookie=COOKIE, sessions=None)
     with pytest.raises(TypeError):
         Sessions(store=None, lifetime=60, authorize=lambda record: True)
-    for change in ({"signing_key": b"short"}, {"signing_key": "not-bytes"}, {"scope": " "},
-                   {"lifetime": 0}, {"absolute_lifetime": 59}, {"absolute_lifetime": True}):
+    for change in (
+        {"signing_key": b"short"},
+        {"signing_key": "not-bytes"},
+        {"scope": " "},
+        {"lifetime": 0},
+        {"absolute_lifetime": 59},
+        {"absolute_lifetime": True},
+    ):
         with pytest.raises(ValueError):
             replace(backend, **change)
     assert repr(backend.signing_key) not in repr(backend)
@@ -55,15 +64,28 @@ def test_identity_only_cross_worker_and_policy_binding(backend, tmp_path):
     assert set(payload) == {"iss", "sub", "iat", "exp", "nonce"}
     assert payload["sub"] == ACTOR.subject
     assert payload["iss"] == ACTOR.issuer
-    for change in ({"scope": "other"}, {"signing_key": secrets.token_bytes(32)},
-                   {"lifetime": 55}, {"absolute_lifetime": 150}):
+    for change in (
+        {"scope": "other"},
+        {"signing_key": secrets.token_bytes(32)},
+        {"lifetime": 55},
+        {"absolute_lifetime": 150},
+    ):
         with pytest.raises(InvalidCredentials):
             replace(backend, **change).load(value)
     server = Sessions(store=Store(tmp_path / "service.db"), lifetime=60, authorize=lambda record: True)
     with pytest.raises(InvalidCredentials):
         server.load(value)
-    for bad in ("", "old.signed.cookie", "☃", "a" * 4097, server.create(ACTOR),
-                f"v2.{data}.{tag}", f"{version}.{data}x.{tag}", value[:-1], value + "!"):
+    for bad in (
+        "",
+        "old.signed.cookie",
+        "☃",
+        "a" * 4097,
+        server.create(ACTOR),
+        f"v2.{data}.{tag}",
+        f"{version}.{data}x.{tag}",
+        value[:-1],
+        value + "!",
+    ):
         with pytest.raises(InvalidCredentials):
             backend.load(bad)
 

@@ -29,16 +29,24 @@ def test_verified_sign_in_and_revocation(signed, monkeypatch, tmp_path, storage)
         return "reference"
 
     login = Login(
-        name="recipient", provider=provider, callback_url="https://app.example.test/callback",
-        transactions=first, lifetime=120, scopes=("openid", "email"),
-        resolve=lambda verified: Subject(verified.issuer, verified.subject), credential_handler=retain,
+        name="recipient",
+        provider=provider,
+        callback_url="https://app.example.test/callback",
+        transactions=first,
+        lifetime=120,
+        scopes=("openid", "email"),
+        resolve=lambda verified: Subject(verified.issuer, verified.subject),
+        credential_handler=retain,
     )
     if storage == "server":
         sessions = Sessions(store=first, lifetime=900, authorize=lambda row: row.grant_reference in grants)
     else:
         sessions = SignedCookieSessions(
-            signing_key=secrets.token_bytes(32), scope="staff", lifetime=900,
-            absolute_lifetime=1800, authorize=lambda row: row.identity.subject == "person",
+            signing_key=secrets.token_bytes(32),
+            scope="staff",
+            lifetime=900,
+            absolute_lifetime=1800,
+            authorize=lambda row: row.identity.subject == "person",
         )
         incompatible = Browser(sessions=sessions, cookie="__Host-example")
         with pytest.raises(ValueError, match="server-side"):

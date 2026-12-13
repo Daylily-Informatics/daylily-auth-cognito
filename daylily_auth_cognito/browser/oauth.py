@@ -16,15 +16,23 @@ from ..runtime import CognitoVerifier, VerifiedIdentity
 
 def _https_url(url: str) -> None:
     parsed = urllib.parse.urlsplit(url)
-    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
-            or parsed.fragment or "\\" in url or any(c.isspace() for c in url)):
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.fragment
+        or "\\" in url
+        or any(c.isspace() for c in url)
+    ):
         raise ValueError("Expected a registered absolute HTTPS URL without user info or fragment")
 
 
 def _exchange(endpoint: str, fields: dict[str, str]) -> dict[str, Any]:
     request = urllib.request.Request(
-        endpoint, data=urllib.parse.urlencode(fields).encode("ascii"),
-        headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST",
+        endpoint,
+        data=urllib.parse.urlencode(fields).encode("ascii"),
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
     )
     try:
         with urllib.request.urlopen(request, timeout=10) as response:

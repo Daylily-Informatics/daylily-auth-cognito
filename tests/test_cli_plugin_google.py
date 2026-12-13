@@ -83,7 +83,9 @@ def test_add_google_idp_requires_app_or_client(monkeypatch: pytest.MonkeyPatch) 
     runner = CliRunner()
     app = create_app(spec)
 
-    result = runner.invoke(app, ["add-google-idp", "--attribute-map", "email=email,username=sub", "--pool-name", "ursa-users"])
+    result = runner.invoke(
+        app, ["add-google-idp", "--attribute-map", "email=email,username=sub", "--pool-name", "ursa-users"]
+    )
 
     assert result.exit_code == 1
     assert "Provide one of: --app-name or --client-id" in result.stdout
@@ -116,7 +118,9 @@ def test_add_google_idp_success_delegates_to_admin_helpers(monkeypatch: pytest.M
     result = runner.invoke(
         app,
         [
-            "add-google-idp", "--attribute-map", "email=email,username=sub",
+            "add-google-idp",
+            "--attribute-map",
+            "email=email,username=sub",
             "--pool-name",
             "ursa-users",
             "--app-name",
@@ -167,8 +171,13 @@ def test_setup_with_google_sequences_setup_and_config_write(monkeypatch: pytest.
     result = runner.invoke(
         app,
         [
-            "setup-with-google", "--attribute-map", "email=email,username=sub",
-            "--callback-url", "https://app.example.test/callback", "--domain-prefix", "auth",
+            "setup-with-google",
+            "--attribute-map",
+            "email=email,username=sub",
+            "--callback-url",
+            "https://app.example.test/callback",
+            "--domain-prefix",
+            "auth",
             "--name",
             "ursa-users",
             "--client-name",

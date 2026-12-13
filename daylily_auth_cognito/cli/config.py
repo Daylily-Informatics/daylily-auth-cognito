@@ -99,9 +99,7 @@ class RuntimeConfig:
     def require_aws_profile(self) -> str:
         if self.aws_profile:
             return self.aws_profile
-        raise ConfigError(
-            "AWS profile not set. Pass --profile or add AWS_PROFILE to the config file."
-        )
+        raise ConfigError("AWS profile not set. Pass --profile or add AWS_PROFILE to the config file.")
 
     def require(self, key: str) -> str:
         value = self.values.get(key, "").strip()
@@ -129,9 +127,16 @@ def active_config_path() -> Path:
 
 def public_values(values: dict[str, str]) -> dict[str, str]:
     allowed = {
-        "AWS_PROFILE", "AWS_REGION", "COGNITO_REGION", "COGNITO_USER_POOL_ID",
-        "COGNITO_APP_CLIENT_ID", "COGNITO_CLIENT_NAME", "COGNITO_DOMAIN",
-        "COGNITO_CALLBACK_URL", "COGNITO_LOGOUT_URL", "GOOGLE_CLIENT_ID",
+        "AWS_PROFILE",
+        "AWS_REGION",
+        "COGNITO_REGION",
+        "COGNITO_USER_POOL_ID",
+        "COGNITO_APP_CLIENT_ID",
+        "COGNITO_CLIENT_NAME",
+        "COGNITO_DOMAIN",
+        "COGNITO_CALLBACK_URL",
+        "COGNITO_LOGOUT_URL",
+        "GOOGLE_CLIENT_ID",
     }
     return {name: value for name, value in values.items() if name in allowed}
 
@@ -202,12 +207,13 @@ def resolve_runtime_config(
         if require_config
         else load_config_file_if_present(path, require_required_keys=require_required_keys)
     )
-    resolved_region = (region.strip() if region is not None else
-                       values.get("COGNITO_REGION", "").strip() or values.get("AWS_REGION", "").strip())
+    resolved_region = (
+        region.strip()
+        if region is not None
+        else values.get("COGNITO_REGION", "").strip() or values.get("AWS_REGION", "").strip()
+    )
     if not resolved_region:
-        raise ConfigError(
-            "AWS region not set. Pass --region or add COGNITO_REGION/AWS_REGION to the config file."
-        )
+        raise ConfigError("AWS region not set. Pass --region or add COGNITO_REGION/AWS_REGION to the config file.")
 
     resolved_profile = profile.strip() if profile is not None else values.get("AWS_PROFILE")
     return RuntimeConfig(

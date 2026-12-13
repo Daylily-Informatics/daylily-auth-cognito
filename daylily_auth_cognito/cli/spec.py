@@ -6,7 +6,6 @@ from cli_core_yo.spec import CliSpec, ConfigSpec, PluginSpec, XdgSpec
 
 from .config import display_config, validate_config_text
 
-
 spec = CliSpec(
     prog_name="daycog",
     app_display_name="Daycog CLI",

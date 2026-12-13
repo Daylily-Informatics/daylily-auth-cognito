@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import builtins
 import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 import yaml
 from cli_core_yo.app import create_app
 from typer.testing import CliRunner
@@ -89,8 +91,27 @@ def test_status_json_reports_pool_state(monkeypatch) -> None:
     }
 
 
+@pytest.mark.parametrize("missing", ["cli_core_yo", "typer", "yaml", "boto3", "rich", "unexpected_dependency"])
+def test_main_reports_missing_extras_without_masking_import_errors(monkeypatch, missing) -> None:
+    real_import = builtins.__import__
+
+    def import_without_extra(name, *args, **kwargs):
+        if name == "cli_core_yo.app":
+            raise ModuleNotFoundError(name=missing)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", import_without_extra)
+    if missing == "unexpected_dependency":
+        with pytest.raises(ModuleNotFoundError) as error:
+            cli_main.main()
+        assert error.value.name == missing
+    else:
+        with pytest.raises(SystemExit) as error:
+            cli_main.main()
+        assert error.value.code == "Install daylily-auth-cognito[cli] to run daycog"
+
+
 def test_main_exits_using_cli_core_run(monkeypatch) -> None:
     monkeypatch.setattr("cli_core_yo.app.run", lambda current_spec: 7)
-
 
     assert cli_main.main() == 7

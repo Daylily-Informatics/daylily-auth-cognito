@@ -53,7 +53,11 @@ def _freeze(value: Any) -> Any:
 
 
 def _decode(
-    token: str, keys: JWKSCache, *, audience: str | None, access_token: str | None = None,
+    token: str,
+    keys: JWKSCache,
+    *,
+    audience: str | None,
+    access_token: str | None = None,
 ) -> Mapping[str, Any]:
     try:
         header = jwt.get_unverified_header(token)
@@ -61,10 +65,13 @@ def _decode(
         if header.get("alg") != "RS256" or not isinstance(kid, str) or not kid:
             raise InvalidCredentials("Invalid token header")
         claims = jwt.decode(
-            token, keys.get_key(kid), algorithms=["RS256"], issuer=keys.issuer,
-            audience=audience, access_token=access_token,
-            options={"require_exp": True, "require_iss": True, "require_sub": True,
-                     "verify_aud": audience is not None},
+            token,
+            keys.get_key(kid),
+            algorithms=["RS256"],
+            issuer=keys.issuer,
+            audience=audience,
+            access_token=access_token,
+            options={"require_exp": True, "require_iss": True, "require_sub": True, "verify_aud": audience is not None},
         )
     except (JOSEError, TypeError, ValueError, AttributeError, OverflowError, KeyError, IndexError):
         raise InvalidCredentials("Invalid or expired token") from None
@@ -128,8 +135,12 @@ class CognitoVerifier:
         if claims["sub"] == self.client_id:
             raise InvalidCredentials("User access token required")
         return VerifiedAccess(
-            self.keys.issuer, claims["sub"], self.client_id, claims["exp"],
-            _scopes(claims, required_scopes), claims,
+            self.keys.issuer,
+            claims["sub"],
+            self.client_id,
+            claims["exp"],
+            _scopes(claims, required_scopes),
+            claims,
         )
 
     def verify_machine(self, token: str, *, required_scopes: frozenset[str]) -> VerifiedMachine:
@@ -139,5 +150,9 @@ class CognitoVerifier:
         if claims["sub"] != self.client_id:
             raise InvalidCredentials("Machine access token required")
         return VerifiedMachine(
-            self.keys.issuer, self.client_id, claims["exp"], _scopes(claims, required_scopes), claims,
+            self.keys.issuer,
+            self.client_id,
+            claims["exp"],
+            _scopes(claims, required_scopes),
+            claims,
         )

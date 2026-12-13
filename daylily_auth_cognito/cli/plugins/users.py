@@ -80,8 +80,9 @@ def add_user(
             raise typer.BadParameter("A password file is required")
         password = generate_temporary_password()
         deliver(password)
-        create_user(admin, email=email, temporary_password=password,
-                    email_verified=email_verified, suppress_message=True)
+        create_user(
+            admin, email=email, temporary_password=password, email_verified=email_verified, suppress_message=True
+        )
     ccyo_out.info(f"Created user: {email}")
 
 

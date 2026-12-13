@@ -19,10 +19,9 @@ from functools import partial
 from fastapi import Depends, FastAPI
 from daylily_auth_cognito.web import bearer_dependency
 
+
 def register_reports(app: FastAPI, verifier, authorize_report):
-    authenticate = bearer_dependency(partial(
-        verifier.verify_machine, required_scopes=frozenset({"reports/read"})
-    ))
+    authenticate = bearer_dependency(partial(verifier.verify_machine, required_scopes=frozenset({"reports/read"})))
 
     @app.get("/reports/{report_id}")
     def report(report_id: str, machine=Depends(authenticate)):

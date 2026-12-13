@@ -39,13 +39,18 @@ def ensure_google_federation(
         if exc.response["Error"]["Code"] != "ResourceNotFoundException":
             raise
         admin.cognito.create_identity_provider(
-            UserPoolId=pool_id, ProviderName=idp_name, ProviderType=idp_name,
-            ProviderDetails=provider_details, AttributeMapping=attribute_mapping,
+            UserPoolId=pool_id,
+            ProviderName=idp_name,
+            ProviderType=idp_name,
+            ProviderDetails=provider_details,
+            AttributeMapping=attribute_mapping,
         )
     else:
         admin.cognito.update_identity_provider(
-            UserPoolId=pool_id, ProviderName=idp_name,
-            ProviderDetails=provider_details, AttributeMapping=attribute_mapping,
+            UserPoolId=pool_id,
+            ProviderName=idp_name,
+            ProviderDetails=provider_details,
+            AttributeMapping=attribute_mapping,
         )
 
     update_kwargs = build_user_pool_client_update_request(

@@ -19,18 +19,23 @@ Choose server-side storage when logout must revoke every copy of a particular se
 from daylily_auth_cognito.sessions import Sessions, SignedCookieSessions
 from daylily_auth_cognito.web import Browser
 
+
 def server_browser(store, still_authorized):
     return Browser(
         cookie="__Host-reports",
         sessions=Sessions(store=store, lifetime=1800, authorize=still_authorized),
     )
 
+
 def signed_browser(signing_key: bytes, still_authorized):
     return Browser(
         cookie="__Host-reports-signed",
         sessions=SignedCookieSessions(
-            signing_key=signing_key, scope="reports.production.staff",
-            lifetime=900, absolute_lifetime=3600, authorize=still_authorized,
+            signing_key=signing_key,
+            scope="reports.production.staff",
+            lifetime=900,
+            absolute_lifetime=3600,
+            authorize=still_authorized,
         ),
     )
 ```
@@ -46,6 +51,7 @@ Keep the issuer and subject short and non-sensitive. Signed data is readable. Us
 ```python
 from daylily_auth_cognito.sessions import Subject
 
+
 def redeem(request, response, browser, broker):
     # The application redeems the browser-bound code on its authenticated server channel.
     actor = broker.redeem_once(request, destination="reports", purpose="staff")
@@ -60,15 +66,20 @@ The broker client is application code. It must validate state, destination, expi
 from daylily_auth_cognito.browser import Cognito, Login
 from daylily_auth_cognito.runtime import CognitoVerifier
 
+
 def make_login(settings, transactions, resolve_user):
     verifier = CognitoVerifier(
-        region=settings.region, user_pool_id=settings.pool_id, client_id=settings.client_id,
+        region=settings.region,
+        user_pool_id=settings.pool_id,
+        client_id=settings.client_id,
     )
     return Login(
-        name="staff", provider=Cognito(verifier=verifier, domain=settings.login_host,
-                                       client_secret=settings.client_secret),
+        name="staff",
+        provider=Cognito(verifier=verifier, domain=settings.login_host, client_secret=settings.client_secret),
         callback_url="https://reports.example.org/callback",
-        transactions=transactions, lifetime=300, scopes=("openid", "email", "profile"),
+        transactions=transactions,
+        lifetime=300,
+        scopes=("openid", "email", "profile"),
         resolve=resolve_user,
     )
 ```
@@ -90,16 +101,20 @@ Use `Sessions(store=...)` for a flow with a `credential_handler`. The signed-coo
 ```python
 from dataclasses import replace
 
+
 def renewable_flow(base, vault):
     def retain(identity, subject, credentials):
         return vault.store_encrypted(
-            owner=subject, provider=credentials.provider,
-            access_token=credentials.access_token, refresh_token=credentials.refresh_token,
+            owner=subject,
+            provider=credentials.provider,
+            access_token=credentials.access_token,
+            refresh_token=credentials.refresh_token,
             expires_in=credentials.expires_in,
         )
 
-    return replace(base, name="recipient", callback_url="https://reports.example.org/recipient",
-                   credential_handler=retain)
+    return replace(
+        base, name="recipient", callback_url="https://reports.example.org/recipient", credential_handler=retain
+    )
 ```
 
 Register the handler on the trusted flow at startup. The application supplies the vault, binds the grant to the accepted subject, protects the credentials at rest and returns an opaque identifier. The handler runs after verification and local resolution. Required credentials or storage missing means no session. Keep the grant lifetime independent of session renewal. The service owns cleanup of orphaned grants if session creation fails after storage, as well as refresh, rotation and revocation.

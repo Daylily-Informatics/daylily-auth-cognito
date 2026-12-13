@@ -35,9 +35,13 @@ class JWKSCache:
             with urllib.request.urlopen(self.url, timeout=10) as response:
                 keys = json.load(response)["keys"]
             updated = {
-                k["kid"]: k for k in keys
-                if k["kty"] == "RSA" and k.get("use", "sig") == "sig"
-                and k.get("alg", "RS256") == "RS256" and k["n"] and k["e"]
+                k["kid"]: k
+                for k in keys
+                if k["kty"] == "RSA"
+                and k.get("use", "sig") == "sig"
+                and k.get("alg", "RS256") == "RS256"
+                and k["n"]
+                and k["e"]
             }
             if not updated:
                 raise ValueError("empty signing key set")

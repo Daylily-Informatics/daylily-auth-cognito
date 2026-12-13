@@ -70,9 +70,15 @@ def _transaction_key(state: str, binding: str) -> str:
 
 def _local(path: str) -> str:
     decoded = unquote(path)
-    if (not path.startswith("/") or not decoded.startswith("/") or decoded.startswith("//") or "\\" in decoded
-            or any(ord(c) < 32 or ord(c) == 127 for c in decoded)
-            or urlsplit(decoded).netloc or urlsplit(decoded).scheme):
+    if (
+        not path.startswith("/")
+        or not decoded.startswith("/")
+        or decoded.startswith("//")
+        or "\\" in decoded
+        or any(ord(c) < 32 or ord(c) == 127 for c in decoded)
+        or urlsplit(decoded).netloc
+        or urlsplit(decoded).scheme
+    ):
         raise ValueError("Return path must be local")
     return path
 
@@ -89,7 +95,8 @@ class Login:
     scopes: tuple[str, ...]
     resolve: Callable[[VerifiedIdentity], Subject] = field(repr=False)
     credential_handler: Callable[[VerifiedIdentity, Subject, Credentials], str] | None = field(
-        default=None, repr=False,
+        default=None,
+        repr=False,
     )
 
     def __post_init__(self) -> None:
@@ -104,29 +111,52 @@ class Login:
         verifier, nonce = secrets.token_urlsafe(48), secrets.token_urlsafe(32)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
         txn = Transaction(
-            self.name, self.provider.binding, self.callback_url, self.credential_handler is not None,
-            verifier, nonce, _local(return_path), int(time.time()) + self.lifetime,
+            self.name,
+            self.provider.binding,
+            self.callback_url,
+            self.credential_handler is not None,
+            verifier,
+            nonce,
+            _local(return_path),
+            int(time.time()) + self.lifetime,
         )
-        url = self.provider._authorize({
-            "client_id": self.provider.client_id, "redirect_uri": self.callback_url,
-            "response_type": "code", "scope": " ".join(self.scopes), "state": state,
-            "nonce": nonce, "code_challenge": challenge.rstrip(b"=").decode("ascii"),
-            "code_challenge_method": "S256",
-        }, renewable=txn.renewable)
+        url = self.provider._authorize(
+            {
+                "client_id": self.provider.client_id,
+                "redirect_uri": self.callback_url,
+                "response_type": "code",
+                "scope": " ".join(self.scopes),
+                "state": state,
+                "nonce": nonce,
+                "code_challenge": challenge.rstrip(b"=").decode("ascii"),
+                "code_challenge_method": "S256",
+            },
+            renewable=txn.renewable,
+        )
         _store_call(self.transactions.put, _transaction_key(state, binding), txn)
         return PendingLogin(url, state, binding)
 
     def finish(self, *, state: str, binding: str, code: str) -> CompletedLogin:
         txn = _store_call(self.transactions.take, _transaction_key(state, binding))
-        if (txn is None or not code or txn.expires_at <= time.time() or txn.flow != self.name
-                or txn.provider != self.provider.binding or txn.callback_url != self.callback_url
-                or txn.renewable != (self.credential_handler is not None)):
+        if (
+            txn is None
+            or not code
+            or txn.expires_at <= time.time()
+            or txn.flow != self.name
+            or txn.provider != self.provider.binding
+            or txn.callback_url != self.callback_url
+            or txn.renewable != (self.credential_handler is not None)
+        ):
             raise InvalidCredentials("Invalid, expired or consumed login transaction")
-        tokens = self.provider._redeem({
-            "client_id": self.provider.client_id, "code": code,
-            "redirect_uri": txn.callback_url, "code_verifier": txn.verifier,
-            "grant_type": "authorization_code",
-        })
+        tokens = self.provider._redeem(
+            {
+                "client_id": self.provider.client_id,
+                "code": code,
+                "redirect_uri": txn.callback_url,
+                "code_verifier": txn.verifier,
+                "grant_type": "authorization_code",
+            }
+        )
         raw_id, access = tokens.get("id_token"), tokens.get("access_token")
         if not isinstance(raw_id, str) or not raw_id or not isinstance(access, str) or not access:
             raise InvalidCredentials("Missing token pair")
@@ -134,7 +164,11 @@ class Login:
         if identity.claims.get("nonce") != txn.nonce:
             raise InvalidCredentials("Login nonce mismatch")
         accepted = _accept(
-            identity, tokens, self.provider.binding, self.resolve, self.credential_handler,
+            identity,
+            tokens,
+            self.provider.binding,
+            self.resolve,
+            self.credential_handler,
         )
         return CompletedLogin(accepted.subject, txn.return_path, accepted.grant_reference)
 
@@ -146,7 +180,9 @@ class AcceptedIdentity:
 
 
 def _accept(
-    identity: VerifiedIdentity, tokens: dict, provider: tuple[str, ...],
+    identity: VerifiedIdentity,
+    tokens: dict,
+    provider: tuple[str, ...],
     resolve: Callable[[VerifiedIdentity], Subject],
     credential_handler: Callable[[VerifiedIdentity, Subject, Credentials], str] | None,
 ) -> AcceptedIdentity:

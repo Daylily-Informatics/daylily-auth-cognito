@@ -20,12 +20,12 @@ from ...admin import app_clients as app_client_admin
 from ...admin import pools as pool_admin
 from ...admin.client import CognitoAdminClient
 from ..config import (
-    public_values,
     ConfigError,
     RuntimeConfig,
     active_config_path,
     load_config_file,
     load_config_file_if_present,
+    public_values,
     resolve_runtime_config,
     write_config_file,
 )

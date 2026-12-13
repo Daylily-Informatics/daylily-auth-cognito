@@ -76,7 +76,9 @@ def test_setup_creates_pool_domain_client_and_writes_config(monkeypatch: pytest.
     )
     monkeypatch.setattr(pools_plugin, "ensure_user_pool_domain", lambda current_admin, **kwargs: "auth.example.test")
     monkeypatch.setattr(
-        pools_plugin, "find_app_client", lambda *args, **kwargs: (_ for _ in ()).throw(pools_plugin.ClientNotFound("missing"))
+        pools_plugin,
+        "find_app_client",
+        lambda *args, **kwargs: (_ for _ in ()).throw(pools_plugin.ClientNotFound("missing")),
     )
     create_calls: dict[str, object] = {}
 
@@ -253,7 +255,15 @@ def test_teardown_and_fix_auth_flows_delegate_through_config_helpers(monkeypatch
     pools_plugin.teardown(pool_name="ursa-users", force=True)
     pools_plugin.fix_auth_flows()
 
-    assert delete_pool_calls == [{"pool_name": "ursa-users", "pool_id": "pool-123", "force": True,
-                                  "profile": None, "region": None, "delete_domain_first": False}]
+    assert delete_pool_calls == [
+        {
+            "pool_name": "ursa-users",
+            "pool_id": "pool-123",
+            "force": True,
+            "profile": None,
+            "region": None,
+            "delete_domain_first": False,
+        }
+    ]
     assert update_calls == [admin]
     assert messages[-1] == "Enabled auth flows on app client client-123"
