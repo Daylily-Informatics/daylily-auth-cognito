@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+import tempfile
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlsplit
@@ -65,7 +66,7 @@ class CognitoConfig:
     callback_url: Optional[str] = None
     logout_url: Optional[str] = None
     google_client_id: Optional[str] = None
-    google_client_secret: Optional[str] = None
+    google_client_secret: Optional[str] = field(default=None, repr=False)
     cognito_domain: Optional[str] = None
 
     @classmethod
@@ -91,16 +92,14 @@ class RuntimeConfig:
     """Resolved config for a CLI invocation."""
 
     path: Path
-    values: dict[str, str]
+    values: dict[str, str] = field(repr=False)
     aws_profile: Optional[str]
     aws_region: str
 
     def require_aws_profile(self) -> str:
         if self.aws_profile:
             return self.aws_profile
-        raise ConfigError(
-            "AWS profile not set. Pass --profile, set AWS_PROFILE, or add AWS_PROFILE to the config file."
-        )
+        raise ConfigError("AWS profile not set. Pass --profile or add AWS_PROFILE to the config file.")
 
     def require(self, key: str) -> str:
         value = self.values.get(key, "").strip()
@@ -113,17 +112,37 @@ def validate_config_text(content: str, *, require_required_keys: bool = True) ->
     """Validate raw YAML config text."""
     try:
         payload = yaml.safe_load(content) or {}
-    except yaml.YAMLError as exc:
-        return [f"Invalid YAML: {exc}"]
+    except yaml.YAMLError:
+        return ["Invalid YAML in config file"]
     return _validate_payload(payload, require_required_keys=require_required_keys)
 
 
 def active_config_path() -> Path:
     """Return the effective config path for the current CLI invocation."""
-    ctx = get_context()
-    if ctx.config_path is None:
+    selection = get_context().settings.config
+    if selection is None:
         raise ConfigError("daycog has no active config path for this invocation.")
-    return ctx.config_path
+    return selection.path
+
+
+def public_values(values: dict[str, str]) -> dict[str, str]:
+    allowed = {
+        "AWS_PROFILE",
+        "AWS_REGION",
+        "COGNITO_REGION",
+        "COGNITO_USER_POOL_ID",
+        "COGNITO_APP_CLIENT_ID",
+        "COGNITO_CLIENT_NAME",
+        "COGNITO_DOMAIN",
+        "COGNITO_CALLBACK_URL",
+        "COGNITO_LOGOUT_URL",
+        "GOOGLE_CLIENT_ID",
+    }
+    return {name: value for name, value in values.items() if name in allowed}
+
+
+def display_config(path: Path) -> dict[str, Any]:
+    return public_values(load_config_file(path, require_required_keys=False))
 
 
 def load_config_file(
@@ -138,8 +157,8 @@ def load_config_file(
 
     try:
         payload = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
-    except yaml.YAMLError as exc:
-        raise ConfigError(f"Invalid YAML in {config_path}: {exc}") from exc
+    except yaml.YAMLError:
+        raise ConfigError(f"Invalid YAML in {config_path}") from None
 
     errors = _validate_payload(payload, require_required_keys=require_required_keys)
     if errors:
@@ -165,7 +184,12 @@ def write_config_file(path: str | Path, values: dict[str, Any]) -> Path:
     config_path = Path(path).expanduser()
     normalized = _normalize_for_write(values)
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(yaml.safe_dump(normalized, sort_keys=False), encoding="utf-8")
+    with tempfile.TemporaryDirectory(dir=config_path.parent) as private_dir:
+        temporary = Path(private_dir) / "config"
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as output:
+            yaml.safe_dump(normalized, output, sort_keys=False)
+        os.replace(temporary, config_path)
     return config_path
 
 
@@ -184,22 +208,14 @@ def resolve_runtime_config(
         else load_config_file_if_present(path, require_required_keys=require_required_keys)
     )
     resolved_region = (
-        (region or "").strip()
-        or values.get("COGNITO_REGION", "").strip()
-        or values.get("AWS_REGION", "").strip()
-        or str(os.environ.get("AWS_REGION") or "").strip()
+        region.strip()
+        if region is not None
+        else values.get("COGNITO_REGION", "").strip() or values.get("AWS_REGION", "").strip()
     )
     if not resolved_region:
-        raise ConfigError(
-            "AWS region not set. Pass --region, set AWS_REGION, or add COGNITO_REGION/AWS_REGION to the config file."
-        )
+        raise ConfigError("AWS region not set. Pass --region or add COGNITO_REGION/AWS_REGION to the config file.")
 
-    resolved_profile = (
-        (profile or "").strip()
-        or values.get("AWS_PROFILE", "").strip()
-        or str(os.environ.get("AWS_PROFILE") or "").strip()
-        or None
-    )
+    resolved_profile = profile.strip() if profile is not None else values.get("AWS_PROFILE")
     return RuntimeConfig(
         path=path,
         values=values,

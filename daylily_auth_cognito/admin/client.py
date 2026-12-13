@@ -5,16 +5,13 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
-import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import boto3
-from fastapi import HTTPException, status
 
+from daylily_auth_cognito.errors import AccessDenied
 from daylily_auth_cognito.policy.email_domains import EmailDomainPolicy
-
-LOGGER = logging.getLogger("daylily_auth_cognito.admin.client")
 
 
 @dataclass
@@ -25,7 +22,7 @@ class CognitoAdminClient:
     aws_profile: str | None = None
     user_pool_id: str | None = None
     app_client_id: str | None = None
-    app_client_secret: str | None = None
+    app_client_secret: str | None = field(default=None, repr=False)
     email_domain_policy: EmailDomainPolicy | None = None
     client: Any | None = None
 
@@ -33,10 +30,9 @@ class CognitoAdminClient:
         if not self.region:
             raise ValueError("region is required")
         if self.client is None:
-            session_kwargs: dict[str, str] = {"region_name": self.region}
-            if self.aws_profile:
-                session_kwargs["profile_name"] = self.aws_profile
-            session = boto3.Session(**session_kwargs)
+            if not self.aws_profile:
+                raise ValueError("Supply an AWS profile or inject a configured Cognito client")
+            session = boto3.Session(region_name=self.region, profile_name=self.aws_profile)
             self.client = session.client("cognito-idp")
 
     @property
@@ -69,5 +65,4 @@ class CognitoAdminClient:
             return
         is_valid, error_msg = self.email_domain_policy.validate_email_domain(email)
         if not is_valid:
-            LOGGER.warning("Domain validation failed for %s: %s", email, error_msg)
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=error_msg)
+            raise AccessDenied(error_msg)

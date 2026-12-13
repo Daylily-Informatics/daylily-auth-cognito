@@ -38,7 +38,10 @@ def test_merge_unique_strings_preserves_order_and_uniqueness() -> None:
 
 def test_list_find_and_describe_app_clients() -> None:
     cognito = mock.Mock()
-    cognito.list_user_pool_clients.return_value = {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]}
+    cognito.get_paginator.return_value.paginate.return_value = [
+        {"UserPoolClients": []},
+        {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]},
+    ]
     cognito.describe_user_pool_client.return_value = {
         "UserPoolClient": {
             "ClientName": "alpha",
@@ -59,7 +62,7 @@ def test_list_find_and_describe_app_clients() -> None:
 
 def test_find_and_describe_raise_when_client_missing() -> None:
     cognito = mock.Mock()
-    cognito.list_user_pool_clients.return_value = {"UserPoolClients": []}
+    cognito.get_paginator.return_value.paginate.return_value = [{"UserPoolClients": []}, {"UserPoolClients": []}]
     admin = _admin(cognito)
 
     with pytest.raises(ValueError, match="App client not found"):
@@ -70,9 +73,16 @@ def test_find_and_describe_raise_when_client_missing() -> None:
 
 def test_create_app_client_covers_duplicate_and_reuse_paths() -> None:
     cognito = mock.Mock()
-    cognito.list_user_pool_clients.return_value = {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]}
+    cognito.get_paginator.return_value.paginate.return_value = [
+        {"UserPoolClients": []},
+        {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]},
+    ]
     cognito.describe_user_pool_client.return_value = {
-        "UserPoolClient": {"ClientName": "alpha", "CallbackURLs": ["https://app.example.test/callback"]}
+        "UserPoolClient": {
+            "ClientId": "client-a",
+            "ClientName": "alpha",
+            "CallbackURLs": ["https://app.example.test/callback"],
+        }
     }
     admin = _admin(cognito)
 
@@ -82,12 +92,12 @@ def test_create_app_client_covers_duplicate_and_reuse_paths() -> None:
     reused = create_app_client(admin, client_name="alpha", reuse_if_exists=True)
 
     assert reused["ClientId"] == "client-a"
-    assert admin.app_client_id == "client-a"
+    assert admin.app_client_id == "client-123"
 
 
 def test_create_app_client_sets_default_fields_and_secret_state() -> None:
     cognito = mock.Mock()
-    cognito.list_user_pool_clients.return_value = {"UserPoolClients": []}
+    cognito.get_paginator.return_value.paginate.return_value = [{"UserPoolClients": []}, {"UserPoolClients": []}]
     cognito.create_user_pool_client.return_value = {
         "UserPoolClient": {
             "ClientId": "client-new",
@@ -97,10 +107,12 @@ def test_create_app_client_sets_default_fields_and_secret_state() -> None:
     }
     admin = _admin(cognito)
 
+    delivered = []
     created = create_app_client(
         admin,
         client_name="alpha",
         generate_secret=True,
+        secret_handler=delivered.append,
         explicit_auth_flows=["ALLOW_USER_PASSWORD_AUTH"],
         allowed_oauth_flows=["code"],
         allowed_oauth_scopes=["openid"],
@@ -110,8 +122,9 @@ def test_create_app_client_sets_default_fields_and_secret_state() -> None:
     )
 
     assert created["ClientId"] == "client-new"
-    assert admin.app_client_id == "client-new"
-    assert admin.app_client_secret == "secret-new"
+    assert admin.app_client_id == "client-123"
+    assert "ClientSecret" not in created
+    assert delivered == ["secret-new"]
     kwargs = cognito.create_user_pool_client.call_args.kwargs
     assert kwargs["ClientName"] == "alpha"
     assert kwargs["ExplicitAuthFlows"] == ["ALLOW_USER_PASSWORD_AUTH"]
@@ -121,7 +134,10 @@ def test_create_app_client_sets_default_fields_and_secret_state() -> None:
 
 def test_create_m2m_and_update_and_delete_app_client_cover_state_reset() -> None:
     cognito = mock.Mock()
-    cognito.list_user_pool_clients.return_value = {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]}
+    cognito.get_paginator.return_value.paginate.return_value = [
+        {"UserPoolClients": []},
+        {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]},
+    ]
     cognito.describe_user_pool_client.return_value = {
         "UserPoolClient": {
             "ClientName": "alpha",
@@ -134,26 +150,31 @@ def test_create_m2m_and_update_and_delete_app_client_cover_state_reset() -> None
     }
     admin = _admin(cognito)
 
-    created = create_m2m_app_client(admin, client_name="worker", scopes=["api/read"])
+    delivered = []
+    created = create_m2m_app_client(admin, client_name="worker", scopes=["api/read"], secret_handler=delivered.append)
     assert created["ClientId"] == "m2m-client"
-    assert admin.app_client_id == "m2m-client"
-    assert admin.app_client_secret == "m2m-secret"
+    assert delivered == ["m2m-secret"]
+    assert "ClientSecret" not in created
+    assert admin.app_client_id == "client-123"
 
     updated = update_app_client(admin, client_name="alpha", overrides={"CallbackURLs": ["https://new/callback"]})
     assert updated["CallbackURLs"] == ["https://new/callback"]
-    assert admin.app_client_id == "client-a"
+    assert admin.app_client_id == "client-123"
 
     merged = update_app_client_auth_flows(admin, client_id="client-a")
     assert set(REQUIRED_AUTH_FLOWS).issubset(set(merged["ExplicitAuthFlows"]))
 
     admin.app_client_id = "client-a"
     assert delete_app_client(admin, client_id="client-a") is True
-    assert admin.app_client_id is None
+    assert admin.app_client_id == "client-a"
 
 
 def test_delete_app_client_accepts_client_name_lookup_and_missing_id_uses_admin_default() -> None:
     cognito = mock.Mock()
-    cognito.list_user_pool_clients.return_value = {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]}
+    cognito.get_paginator.return_value.paginate.return_value = [
+        {"UserPoolClients": []},
+        {"UserPoolClients": [{"ClientId": "client-a", "ClientName": "alpha"}]},
+    ]
     admin = _admin(cognito)
 
     assert delete_app_client(admin, client_name="alpha") is True

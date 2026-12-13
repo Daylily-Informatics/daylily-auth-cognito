@@ -58,8 +58,8 @@ def test_status_json_active_and_error_branches(monkeypatch) -> None:
     )
 
     result = runner.invoke(app, ["--json", "status"])
-    assert result.exit_code == 0
-    assert '"status": "error: boom"' in result.stdout
+    assert result.exit_code == 1
+    assert '"status": "unavailable"' in result.stdout
 
 
 def test_status_human_active_and_unconfigured_branches(monkeypatch) -> None:
@@ -84,7 +84,7 @@ def test_status_human_active_and_unconfigured_branches(monkeypatch) -> None:
     result = runner.invoke(app, ["status"])
     assert result.exit_code == 0
     assert captured_tables
-    assert captured_lines == ["[cyan]Checking Cognito configuration...[/cyan]\n"]
+    assert captured_lines == ["Checking Cognito configuration"]
 
     captured_tables.clear()
     captured_lines.clear()
@@ -110,4 +110,4 @@ def test_status_generic_error_exits(monkeypatch) -> None:
 
     result = runner.invoke(app, ["status"])
     assert result.exit_code == 1
-    assert "Error: boom" in result.stdout
+    assert "Unable to read the selected Cognito configuration" in result.stderr

@@ -1,127 +1,62 @@
 # daylily-auth-cognito
 
-`daylily-auth-cognito` is the standalone Cognito auth repo for Daylily. It publishes the `daylily_auth_cognito` Python package and the `daycog` CLI.
+Verify Cognito tokens, run a browser login, or manage sessions from a trusted external broker. Version 3.1.1 requires Python 3.12 or later. The application decides who may act on a resource.
 
-The `2.0` line is a breaking refactor with hard boundaries:
-- `runtime/`: JWT verification and FastAPI bearer auth
-- `browser/`: Hosted UI session auth with token-free session storage
-- `admin/`: Cognito pool, app-client, user, password, and federation mutations
-- `cli/`: `daycog` wiring only
-- `policy/`: email-domain policy helpers
+**Upgrading?** Existing 3.0 server sessions keep their constructor. Moving from 2.x or switching backends requires a fresh sign-in. See the [migration guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.1/MIGRATING_TO_3_0_0.md).
 
-## Install
+## Install by capability
 
-```bash
-pip install daylily-auth-cognito
-```
+| Requirement | Includes |
+| --- | --- |
+| `daylily-auth-cognito==3.1.1` | Token verification, browser protocols, both session backends and email policy |
+| `daylily-auth-cognito[web]==3.1.1` | FastAPI dependencies and Starlette cookie and redirect helpers |
+| `daylily-auth-cognito[admin]==3.1.1` | Cognito user, pool, password and app-client operations via boto3 |
+| `daylily-auth-cognito[cli]==3.1.1` | Administration, `daycog` and YAML configuration |
 
-For development in this repo:
+Combine extras in one requirement, for example `python -m pip install 'daylily-auth-cognito[web,admin]==3.1.1'`. The console script is present in all installations. It exits with an installation instruction if its CLI dependencies are missing.
 
-```bash
-source ./activate
-pytest -q
-```
+The 3.1.1 release pins [cli-core-yo 3.0.2](https://pypi.org/project/cli-core-yo/3.0.2/) in the CLI extra. Applications with a direct CLI Core constraint must use the matching version.
 
-`activate` installs the editable repo and the published `cli-core-yo==2.1.1` dependency.
-
-## Public API
-
-The top-level package is intentionally small:
+## Verify a user access token
 
 ```python
-from daylily_auth_cognito import (
-    CognitoTokenVerifier,
-    CognitoWebSessionConfig,
-    JWKSCache,
-    SessionPrincipal,
-    clear_session_principal,
-    complete_cognito_callback,
-    configure_session_middleware,
-    create_auth_dependency,
-    load_session_principal,
-    start_cognito_login,
-    store_session_principal,
-    verify_m2m_token_with_jwks,
-)
+from daylily_auth_cognito.runtime import CognitoVerifier
+
+
+def user_api(region, pool_id, client_id):
+    verifier = CognitoVerifier(region=region, user_pool_id=pool_id, client_id=client_id)
+
+    def authenticate(token):
+        return verifier.verify_access(token, required_scopes=frozenset({"reports/read"}))
+
+    return authenticate
 ```
 
-Use submodules directly for admin and CLI-specific work. CLI config handling lives under `daylily_auth_cognito.cli.config` and is CLI-only.
+Construct the verifier from trusted application settings. Use `verify_id` for sign-in and `verify_machine` for a registered machine client. A scope check is only one part of a resource decision.
 
-## Runtime Example
+## Choose a session backend
 
-```python
-from daylily_auth_cognito import CognitoTokenVerifier, create_auth_dependency
+Pass exactly one backend to `Browser(sessions=..., cookie=...)`. The application selects it at startup. Both require `authorize(session)` on creation, lookup and renewal.
 
-verifier = CognitoTokenVerifier(
-    region="us-west-2",
-    user_pool_id="us-west-2_example",
-    app_client_id="client-123",
-)
+| Constructor in `daylily_auth_cognito.sessions` | Use when |
+| --- | --- |
+| `Sessions(store=..., lifetime=..., authorize=...)` | The service needs immediate invalidation, atomic rotation or an opaque reference to a server-held grant. |
+| `SignedCookieSessions(signing_key=..., scope=..., lifetime=..., absolute_lifetime=..., authorize=...)` | A readable issuer and subject are acceptable. The service can tolerate previously issued copies remaining valid after local logout. No session store is required. |
 
-current_principal = create_auth_dependency(verifier)
+Direct provider login still needs a one-use transaction store with either backend. A broker consumer can establish a local session after redeeming a trusted handoff.
+
+```mermaid
+flowchart LR
+    O[Provider callback] --> V[State, PKCE and verified tokens]
+    V --> A[Application resolves identity]
+    B[Trusted broker] --> R[Service redeems handoff]
+    R --> A
+    A -->|Store selected| S[Server-side session]
+    A -->|Signing selected| C[Signed identity and expiry]
+    V -->|Renewal flow only, after acceptance| H[Credential handler]
+    H -->|Opaque grant reference| S
+    S -->|Opaque cookie| W[Browser]
+    C -->|Readable signed cookie| W
 ```
 
-## Browser Session Example
-
-```python
-from daylily_auth_cognito import CognitoWebSessionConfig, configure_session_middleware
-
-config = CognitoWebSessionConfig(
-    domain="auth.example.test",
-    client_id="client-123",
-    redirect_uri="https://app.example.test/auth/callback",
-    logout_uri="https://app.example.test/logout",
-    session_secret_key="replace-me",
-    session_cookie_name="app_session",
-    public_base_url="https://app.example.test",
-    server_instance_id="server-1",
-)
-
-configure_session_middleware(app, config)
-```
-
-Hosted UI callbacks exchange the authorization code asynchronously in the web path and only persist normalized principal data in the session. Raw OAuth tokens are rejected.
-
-Set `CognitoWebSessionConfig.identity_provider="Google"` to select Google explicitly at the Cognito authorize endpoint. The app client must separately restrict its supported providers and password authentication flows. A callback principal resolver can use `CognitoTokenVerifier.verify_id_token(token)` to require the pool signature/issuer, exact client audience, ID token use, subject and expiry. This method always verifies the signature.
-
-Pass the access token from the same code exchange as `verify_id_token(id_token, access_token=access_token)`. ID tokens that contain `at_hash` require this pair so the JWT library can verify its hash. Neither token is stored in the browser session.
-
-## CLI
-
-Activate the repo, then use `daycog`:
-
-```bash
-source ./activate
-daycog --help
-daycog status
-daycog auth-config print
-daycog setup --help
-```
-
-CLI config remains at `~/.config/daycog/config.yaml`.
-
-`daycog add-app` and `daycog edit-app` accept `--explicit-auth-flows` as a nonempty comma-separated list. A Google-only OAuth client uses `--idp Google --oauth-flows code --generate-secret --explicit-auth-flows ALLOW_REFRESH_TOKEN_AUTH`; restricting displayed providers alone does not disable SDK password authentication. Existing defaults remain unchanged when the explicit-auth-flows option is omitted.
-
-Use `--read-attributes email,email_verified` for a pool whose Google mapping exposes those standard fields. This selects readable attributes explicitly and avoids the admin helper's historical custom-attribute default, which is invalid for pools without that attribute.
-
-The flat-file config model is implemented in `daylily_auth_cognito.cli.config`; its internal config helper is not part of the runtime surface.
-
-## Layout
-
-```text
-daylily_auth_cognito/
-  runtime/
-  browser/
-  admin/
-  cli/
-  policy/
-```
-
-## Docs
-
-- [Implementation Plan](IMPLEMENTATION_PLAN.md)
-- [Migrating to 2.0.0](MIGRATING_TO_2_0_0.md)
-- [2.0.0 Changelog](CHANGELOG_2_0_0.md)
- 
- 
- 
+[Browser and session guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.1/docs/browser.md) · [Token contracts](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.1/docs/verification.md) · [Admin and CLI](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.1/docs/operators.md) · [Examples](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.1/docs/README.md) · [Release notes](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.1/CHANGELOG.md)

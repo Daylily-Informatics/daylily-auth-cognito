@@ -1,5 +1,7 @@
 # 2.0.0 Changelog
 
+> Historical 2.0.0 documentation. For the active release use the [3.x migration guide](MIGRATING_TO_3_0_0.md).
+
 ## Breaking Changes
 
 - Renamed the distribution to `daylily-auth-cognito`.

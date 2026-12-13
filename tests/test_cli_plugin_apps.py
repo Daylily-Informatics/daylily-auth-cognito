@@ -58,7 +58,7 @@ def test_list_apps_outputs_inventory(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "Total: 2 app clients" in result.stdout
 
 
-def test_add_app_creates_client_and_reports_duplicate_error(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_add_app_creates_client_and_reports_duplicate_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     admin = SimpleNamespace()
     runtime = _runtime()
     _patch_admin(monkeypatch, admin, runtime)
@@ -79,7 +79,7 @@ def test_add_app_creates_client_and_reports_duplicate_error(monkeypatch: pytest.
         region="us-west-2",
         callback_url="http://localhost:8001/auth/callback",
         logout_url="http://localhost:8001/logout",
-        generate_secret=True,
+        secret_file=str(tmp_path / "client"),
         oauth_flows="code,refresh_token",
         scopes="openid,email",
         idps="COGNITO,Google",
@@ -111,7 +111,7 @@ def test_add_app_creates_client_and_reports_duplicate_error(monkeypatch: pytest.
             region="us-west-2",
             callback_url="http://localhost:8001/auth/callback",
             logout_url=None,
-            generate_secret=False,
+            secret_file=None,
             oauth_flows="code",
             scopes="openid,email,profile",
             idps="COGNITO",
@@ -124,7 +124,7 @@ def test_add_app_creates_client_and_reports_duplicate_error(monkeypatch: pytest.
     assert "App client already exists: web-client" in messages[-1]
 
 
-def test_add_m2m_app_validates_and_emits_json(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_add_m2m_app_validates_and_emits_json(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     admin = SimpleNamespace()
     runtime = _runtime()
     _patch_admin(monkeypatch, admin, runtime)
@@ -144,6 +144,7 @@ def test_add_m2m_app_validates_and_emits_json(monkeypatch: pytest.MonkeyPatch) -
         profile="dev-profile",
         region="us-west-2",
         scopes="api/read,api/write",
+        secret_file=str(tmp_path / "machine"),
     )
 
     assert payloads == [
@@ -151,7 +152,6 @@ def test_add_m2m_app_validates_and_emits_json(monkeypatch: pytest.MonkeyPatch) -
             "pool_id": "pool-123",
             "client_name": "worker-client",
             "client_id": "client-999",
-            "client_secret": "secret-999",
             "scopes": ["api/read", "api/write"],
         }
     ]
@@ -163,6 +163,7 @@ def test_add_m2m_app_validates_and_emits_json(monkeypatch: pytest.MonkeyPatch) -
             profile="dev-profile",
             region="us-west-2",
             scopes="",
+            secret_file=str(tmp_path / "missing"),
         )
     assert exc_info.value.exit_code == 1
 

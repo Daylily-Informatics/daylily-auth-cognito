@@ -15,16 +15,15 @@ def _app():
     return create_app(spec)
 
 
-def test_cli_spec_uses_platform_v2_without_runtime_guard() -> None:
-    assert spec.policy.profile == "platform-v2"
+def test_cli_spec_uses_v3_plugin() -> None:
     assert spec.runtime is None
     assert spec.config is not None
-    assert spec.plugins.explicit == ["daylily_auth_cognito.cli.plugins.register"]
+    assert spec.plugins.explicit == ("daylily_auth_cognito.cli.plugins.register",)
 
 
-def test_cli_registry_exposes_v2_command_tree_and_policies() -> None:
+def test_cli_registry_exposes_v3_command_tree_and_policies() -> None:
     app = _app()
-    registry = app._cli_core_yo_registry
+    registry = app.registry
 
     for argv in (
         ["version"],
@@ -38,7 +37,7 @@ def test_cli_registry_exposes_v2_command_tree_and_policies() -> None:
         ["setup"],
         ["list-users"],
     ):
-        assert registry.resolve_command_args(argv) is not None
+        assert registry.get_command(tuple(argv)) is not None
 
     version_cmd = registry.get_command(("version",))
     info_cmd = registry.get_command(("info",))
@@ -113,9 +112,7 @@ def test_json_rejected_for_non_json_command(monkeypatch, tmp_path) -> None:
     result = runner.invoke(_app(), ["--json", "config", "init"])
 
     assert result.exit_code == 2
-    payload = json.loads(result.stdout)
-    assert payload["error"]["code"] == "contract_violation"
-    assert payload["error"]["details"]["command"] == "config/init"
+    assert "contract_violation" in result.output
 
 
 def test_config_path_is_available_without_runtime(monkeypatch, tmp_path) -> None:

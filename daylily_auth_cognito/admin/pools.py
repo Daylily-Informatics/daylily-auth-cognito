@@ -17,10 +17,12 @@ def list_user_pools(admin: CognitoAdminClient, *, max_results: int = 60) -> list
 
 
 def find_user_pool_id_by_name(admin: CognitoAdminClient, pool_name: str) -> str:
-    for pool in list_user_pools(admin):
-        if pool.get("Name") == pool_name:
-            return str(pool["Id"])
-    raise ValueError(f"Pool not found: {pool_name}")
+    ids = [str(pool["Id"]) for pool in list_user_pools(admin) if pool.get("Name") == pool_name]
+    if len(ids) > 1:
+        raise ValueError("Ambiguous user pool name. Select a unique pool.")
+    if not ids:
+        raise ValueError(f"Pool not found: {pool_name}")
+    return ids[0]
 
 
 def resolve_pool(
@@ -54,12 +56,13 @@ def ensure_user_pool(
     require_symbols: bool = False,
     mfa_configuration: str = "OFF",
     tags: dict[str, str] | None = None,
+    custom_attributes: tuple[dict[str, Any], ...] = (),
 ) -> dict[str, Any]:
-    for pool in list_user_pools(admin):
-        if pool.get("Name") == pool_name:
-            resolved = resolve_pool(admin, pool_id=str(pool["Id"]))
-            admin.user_pool_id = resolved["pool_id"]
-            return resolved
+    matches = [pool for pool in list_user_pools(admin) if pool.get("Name") == pool_name]
+    if len(matches) > 1:
+        raise ValueError("Ambiguous user pool name. Select a unique pool.")
+    if matches:
+        return {**resolve_pool(admin, pool_id=str(matches[0]["Id"])), "created": False}
 
     response = admin.cognito.create_user_pool(
         PoolName=pool_name,
@@ -83,16 +86,11 @@ def ensure_user_pool(
                 "Required": True,
                 "Mutable": True,
             },
-            {
-                "Name": "customer_id",
-                "AttributeDataType": "String",
-                "Mutable": True,
-            },
+            *custom_attributes,
         ],
     )
     pool_id = str(response["UserPool"]["Id"])
-    admin.user_pool_id = pool_id
-    return resolve_pool(admin, pool_id=pool_id)
+    return {"pool_id": pool_id, "pool_name": pool_name, "pool_info": response["UserPool"], "created": True}
 
 
 def ensure_user_pool_domain(

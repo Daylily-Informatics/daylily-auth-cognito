@@ -1,10 +1,5 @@
-"""Package version metadata."""
+"""Distribution version provided by the tagged build."""
 
-from __future__ import annotations
+from importlib.metadata import version
 
-try:
-    from importlib.metadata import version as _get_version
-
-    __version__ = _get_version("daylily-auth-cognito")
-except Exception:
-    __version__ = "0.0.0"
+__version__ = version("daylily-auth-cognito")

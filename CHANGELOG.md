@@ -1,5 +1,27 @@
 # Changelog
 
+## 3.1.1
+
+* The `cli` extra pins [cli-core-yo 3.0.2](https://pypi.org/project/cli-core-yo/3.0.2/). Update matching direct constraints together. The session backends and `daycog` command interfaces are unchanged.
+
+## 3.1.0
+
+* Choose the session backend at startup. `Sessions(store=...)` keeps the 3.0 server-side contract. `SignedCookieSessions(...)` signs a minimal, readable identity and bounds renewal by the original sign-in time. Both require live authorization.
+* Both backends support direct login and broker handoffs. Direct login still requires a one-use transaction store. Grant references, renewable provider flows and individual session revocation require the server-side backend.
+* Signed-cookie logout clears this browser only. Previously copied cookies can remain usable. The 3.1 reader rejects 2.x cookies. See the [migration guide](MIGRATING_TO_3_0_0.md).
+
+* The `cli` extra now pins `cli-core-yo==3.0.1` to correct how `daycog` handles requests for JSON output on commands that do not support it.
+
+## 3.0.0
+
+* Split core verification and sessions from the web, admin and CLI dependencies. Python 3.12 or newer is required.
+* Replaced generic and unsigned verification with signed, purpose-specific results. Shared issuer key sets distinguish dependency outages from invalid credentials.
+* Bound browser logins to fresh PKCE, state and nonce. Replaced signed session payloads with opaque IDs and service-owned storage. Renewable credentials go only to the configured handler.
+* Made email verification, provider mappings and secret delivery explicit. Paginated client discovery, preserved unrelated client settings and added confidential-client password recovery.
+* Adopted `cli-core-yo` 3.0.0. Removed ambient CLI profile and region selection. Restored JSON listings and separated confidential values from normal output.
+
+Read the [3.0.0 migration guide](MIGRATING_TO_3_0_0.md) before upgrading.
+
 ## 2.0.0
 
 - Published the standalone `daylily-auth-cognito` distribution and `daylily_auth_cognito` package.

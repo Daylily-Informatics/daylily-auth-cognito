@@ -107,31 +107,17 @@ def test_set_user_attributes_validation_and_update(monkeypatch: pytest.MonkeyPat
     assert messages[-1] == "Updated attributes for: user@example.test"
 
 
-def test_add_user_covers_temp_permanent_and_no_verify_branches(monkeypatch: pytest.MonkeyPatch) -> None:
-    admin = SimpleNamespace()
-    runtime = _runtime()
-    _patch_admin(monkeypatch, admin, runtime)
+def test_add_user_private_delivery(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    _patch_admin(monkeypatch, SimpleNamespace(), _runtime())
     messages = _capture_messages(monkeypatch)
-    create_calls: list[dict[str, object]] = []
-    password_calls: list[dict[str, object]] = []
-    monkeypatch.setattr(users_plugin, "generate_temporary_password", lambda: "TEMP-123456")
-    monkeypatch.setattr(users_plugin, "create_user", lambda current_admin, **kwargs: create_calls.append(kwargs))
-    monkeypatch.setattr(
-        users_plugin, "set_user_password", lambda current_admin, **kwargs: password_calls.append(kwargs)
-    )
-
-    users_plugin.add_user(email="user@example.test", password=None, no_verify=False)
-    users_plugin.add_user(email="user@example.test", password="Manual123", no_verify=False)
-    users_plugin.add_user(email="user@example.test", password="Permanent123", no_verify=True)
-
-    assert create_calls[0]["temporary_password"] == "TEMP-123456"
-    assert create_calls[0]["suppress_message"] is True
-    assert create_calls[1]["temporary_password"] == "Manual123"
-    assert create_calls[2]["email_verified"] is True
-    assert password_calls == [{"email": "user@example.test", "password": "Permanent123", "permanent": True}]
-    assert "Temporary password: TEMP-123456" in messages
-    assert "Password set (temporary - must change on first login)" in messages
-    assert "Password set (permanent)" in messages
+    calls = []
+    monkeypatch.setattr(users_plugin, "generate_temporary_password", lambda: "temporary")
+    monkeypatch.setattr(users_plugin, "create_user", lambda admin, **kwargs: calls.append(kwargs))
+    target = tmp_path / "delivery"
+    users_plugin.add_user(email="user@example.test", email_verified=False, password_file=str(target))
+    assert calls[0]["temporary_password"] == target.read_text() == "temporary"
+    assert calls[0]["email_verified"] is False
+    assert "temporary" not in str(messages)
 
 
 def test_list_export_delete_and_delete_all_users(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -183,6 +169,7 @@ def test_list_export_delete_and_delete_all_users(monkeypatch: pytest.MonkeyPatch
         users_plugin, "delete_all_users", lambda current_admin: delete_all_calls.append(current_admin) or 2
     )
 
+    monkeypatch.setattr(users_plugin, "get_context", lambda: SimpleNamespace(json_mode=False))
     users_plugin.list_users_cmd(limit=1)
     output_file = tmp_path / "users.json"
     users_plugin.export_users_cmd(output=str(output_file))

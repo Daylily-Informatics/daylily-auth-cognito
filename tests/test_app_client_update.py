@@ -68,7 +68,7 @@ def test_update_app_client_auth_flows_merges_required_flows() -> None:
     cognito.update_user_pool_client.assert_called_once_with(**request)
 
 
-def test_create_m2m_app_client_sets_admin_client_identity() -> None:
+def test_create_m2m_app_client_delivers_secret_separately() -> None:
     cognito = mock.Mock()
     cognito.create_user_pool_client.return_value = {
         "UserPoolClient": {
@@ -79,9 +79,13 @@ def test_create_m2m_app_client_sets_admin_client_identity() -> None:
     }
     admin = _admin(cognito)
 
-    created = create_m2m_app_client(admin, client_name="worker-app", scopes=["api/read"])
+    delivered = []
+    created = create_m2m_app_client(
+        admin, client_name="worker-app", scopes=["api/read"], secret_handler=delivered.append
+    )
 
     assert created["ClientId"] == "m2m-client-123"
-    assert admin.app_client_id == "m2m-client-123"
-    assert admin.app_client_secret == "secret-123"
+    assert delivered == ["secret-123"]
+    assert "ClientSecret" not in created
+    assert admin.app_client_id == "client-123"
     cognito.create_user_pool_client.assert_called_once()

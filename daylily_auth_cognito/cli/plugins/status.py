@@ -24,6 +24,7 @@ def status() -> None:
         if get_context().json_mode:
             payload: dict[str, Any] = {
                 "config_path": str(runtime.path),
+                "config_source": get_context().settings.config.source,
                 "region": runtime.aws_region,
                 "pool_id": pool_id or None,
                 "client_id": client_id or None,
@@ -33,12 +34,14 @@ def status() -> None:
                     pool = admin.cognito.describe_user_pool(UserPoolId=pool_id)["UserPool"]
                     payload["pool_name"] = pool.get("Name")
                     payload["status"] = "active"
-                except Exception as exc:  # pragma: no cover - exercised through human path tests
-                    payload["status"] = f"error: {exc}"
+                except Exception:
+                    payload["status"] = "unavailable"
+                    ccyo_out.emit_json(payload)
+                    raise typer.Exit(1) from None
             ccyo_out.emit_json(payload)
             return
 
-        ccyo_out.info("[cyan]Checking Cognito configuration...[/cyan]\n")
+        ccyo_out.info("Checking Cognito configuration")
         table = Table(title="Cognito Configuration")
         table.add_column("Property", style="cyan")
         table.add_column("Value")
@@ -53,9 +56,9 @@ def status() -> None:
                 table.add_row("User Pool ID", pool_id, source)
                 table.add_row("User Pool Name", pool["UserPool"]["Name"], "")
                 table.add_row("Status", "[green]Active[/green]", "")
-            except Exception as exc:
-                table.add_row("User Pool ID", pool_id, source)
-                table.add_row("Status", f"[red]Error: {exc}[/red]", "")
+            except Exception:
+                ccyo_out.error("Unable to describe the configured Cognito pool")
+                raise typer.Exit(1) from None
         else:
             table.add_row("User Pool ID", "[dim]Not configured[/dim]", "")
 
@@ -66,14 +69,12 @@ def status() -> None:
 
         plugin_config._print_rich(table)
         if not pool_id or not client_id:
-            ccyo_out.info("\n[yellow]⚠[/yellow]  Cognito not fully configured")
-            ccyo_out.info(
-                "   Populate the active config file via [cyan]daycog setup[/cyan] or [cyan]daycog auth-config create[/cyan]"
-            )
+            ccyo_out.info("\nCognito not fully configured")
+            ccyo_out.info("   Populate the active config file via daycog setup or daycog auth-config create")
     except Exception as exc:
         if isinstance(exc, typer.Exit):
             raise
-        ccyo_out.info(f"[red]✗[/red]  Error: {exc}")
+        ccyo_out.error("Unable to read the selected Cognito configuration")
         raise typer.Exit(1)
 
 

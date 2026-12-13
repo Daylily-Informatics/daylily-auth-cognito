@@ -64,7 +64,7 @@ def test_resolve_pool_requires_identifier_and_validates_name() -> None:
     assert resolved == {"pool_id": "pool-a", "pool_name": "alpha", "pool_info": {"Name": "alpha"}}
 
 
-def test_ensure_user_pool_reuses_existing_pool_and_updates_admin_state() -> None:
+def test_ensure_user_pool_reuses_existing_pool_without_retargeting_client() -> None:
     cognito = mock.Mock()
     paginator = mock.Mock()
     paginator.paginate.return_value = [{"UserPools": [{"Id": "pool-a", "Name": "alpha"}]}]
@@ -75,7 +75,7 @@ def test_ensure_user_pool_reuses_existing_pool_and_updates_admin_state() -> None
     resolved = pools.ensure_user_pool(admin, pool_name="alpha")
 
     assert resolved["pool_id"] == "pool-a"
-    assert admin.user_pool_id == "pool-a"
+    assert admin.user_pool_id == "pool-123"
     cognito.create_user_pool.assert_not_called()
 
 
@@ -108,7 +108,7 @@ def test_ensure_user_pool_creates_pool_with_requested_policy() -> None:
     assert call_kwargs["Policies"]["PasswordPolicy"]["RequireUppercase"] is False
     assert call_kwargs["Policies"]["PasswordPolicy"]["RequireNumbers"] is False
     assert call_kwargs["UserPoolTags"] == {"team": "daylily"}
-    assert admin.user_pool_id == "pool-new"
+    assert admin.user_pool_id == "pool-123"
 
 
 def test_ensure_user_pool_domain_reuses_existing_domain_and_creates_missing_domain() -> None:

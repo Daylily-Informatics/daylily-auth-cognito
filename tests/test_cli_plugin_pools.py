@@ -71,11 +71,14 @@ def test_setup_creates_pool_domain_client_and_writes_config(monkeypatch: pytest.
             "pool_id": "pool-123",
             "pool_name": "ursa-users",
             "pool_info": {"Name": "ursa-users"},
+            "created": True,
         },
     )
     monkeypatch.setattr(pools_plugin, "ensure_user_pool_domain", lambda current_admin, **kwargs: "auth.example.test")
     monkeypatch.setattr(
-        pools_plugin, "find_app_client", lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("missing"))
+        pools_plugin,
+        "find_app_client",
+        lambda *args, **kwargs: (_ for _ in ()).throw(pools_plugin.ClientNotFound("missing")),
     )
     create_calls: dict[str, object] = {}
 
@@ -95,15 +98,13 @@ def test_setup_creates_pool_domain_client_and_writes_config(monkeypatch: pytest.
         client_name="web-client",
         domain_prefix="auth",
         attach_domain=True,
-        port=8001,
-        callback_path="/auth/callback",
-        callback_url=None,
+        callback_url="https://app.example.test/auth/callback",
         logout_url="https://example.test/logout",
         profile="dev-profile",
         region="us-west-2",
         print_exports=True,
         autoprovision=False,
-        generate_secret=True,
+        secret_file=str(tmp_path / "secret"),
         oauth_flows="code,refresh_token",
         scopes="openid,email",
         idps="COGNITO,Google",
@@ -120,7 +121,7 @@ def test_setup_creates_pool_domain_client_and_writes_config(monkeypatch: pytest.
     assert create_calls["client_name"] == "web-client"
     assert create_calls["allowed_oauth_flows"] == ["code", "refresh_token"]
     assert create_calls["allowed_oauth_scopes"] == ["openid", "email"]
-    assert create_calls["callback_urls"] == ["http://localhost:8001/auth/callback"]
+    assert create_calls["callback_urls"] == ["https://app.example.test/auth/callback"]
     assert create_calls["logout_urls"] == ["https://example.test/logout"]
     assert create_calls["supported_identity_providers"] == ["COGNITO", "Google"]
     assert create_calls["generate_secret"] is True
@@ -154,6 +155,7 @@ def test_setup_reuses_existing_pool_and_app_client(monkeypatch: pytest.MonkeyPat
             "pool_id": "pool-123",
             "pool_name": "ursa-users",
             "pool_info": {"Name": "ursa-users", "Domain": "existing-domain"},
+            "created": False,
         },
     )
     monkeypatch.setattr(
@@ -177,17 +179,15 @@ def test_setup_reuses_existing_pool_and_app_client(monkeypatch: pytest.MonkeyPat
     pools_plugin.setup(
         pool_name="ursa-users",
         client_name="web-client",
-        domain_prefix="requested-domain",
+        domain_prefix="existing-domain",
         attach_domain=True,
-        port=8001,
-        callback_path="/auth/callback",
-        callback_url=None,
+        callback_url="https://app.example.test/auth/callback",
         logout_url=None,
         profile="dev-profile",
         region="us-west-2",
         print_exports=False,
         autoprovision=True,
-        generate_secret=False,
+        secret_file=None,
         oauth_flows="code",
         scopes="openid,email,profile",
         idps="COGNITO",
@@ -200,12 +200,9 @@ def test_setup_reuses_existing_pool_and_app_client(monkeypatch: pytest.MonkeyPat
         tags=None,
     )
 
-    assert admin.app_client_id == "client-999"
+    assert admin.app_client_id is None
     assert create_app_client_mock.call_count == 0
     assert "User pool 'ursa-users' already exists" in messages
-    assert (
-        "Pool already has domain 'existing-domain' (requested 'requested-domain'). Keeping existing domain." in messages
-    )
     assert "Reusing app client 'web-client': client-999" in messages
     assert "COGNITO_DOMAIN=existing-domain.auth.us-west-2.amazoncognito.com" in messages
 
@@ -241,7 +238,6 @@ def test_teardown_and_fix_auth_flows_delegate_through_config_helpers(monkeypatch
     runtime = _runtime(values={"COGNITO_USER_POOL_ID": "pool-123", "COGNITO_APP_CLIENT_ID": "client-123"})
     _patch_admin(monkeypatch, admin, runtime)
     monkeypatch.setattr(pools_plugin, "_get_pool_id", lambda: "pool-123")
-    monkeypatch.setattr(pools_plugin, "_get_client_id", lambda: "client-123")
     delete_pool_calls: list[dict[str, object]] = []
     monkeypatch.setattr(
         pools_plugin,
@@ -259,6 +255,15 @@ def test_teardown_and_fix_auth_flows_delegate_through_config_helpers(monkeypatch
     pools_plugin.teardown(pool_name="ursa-users", force=True)
     pools_plugin.fix_auth_flows()
 
-    assert delete_pool_calls == [{"pool_name": "ursa-users", "pool_id": "pool-123", "force": True}]
+    assert delete_pool_calls == [
+        {
+            "pool_name": "ursa-users",
+            "pool_id": "pool-123",
+            "force": True,
+            "profile": None,
+            "region": None,
+            "delete_domain_first": False,
+        }
+    ]
     assert update_calls == [admin]
     assert messages[-1] == "Enabled auth flows on app client client-123"

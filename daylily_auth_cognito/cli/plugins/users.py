@@ -7,6 +7,7 @@ import json
 import typer
 from cli_core_yo import ccyo_out
 from cli_core_yo.registry import CommandRegistry
+from cli_core_yo.runtime import get_context
 from cli_core_yo.spec import CliSpec
 
 from daylily_auth_cognito.admin.passwords import set_user_password
@@ -22,6 +23,7 @@ from daylily_auth_cognito.admin.users import (
     set_user_attributes,
 )
 
+from ..delivery import secret_destination
 from .config import MUTATE_POLICY, READ_POLICY, _get_admin_client, _parse_attributes
 
 
@@ -69,30 +71,19 @@ def set_user_attributes_cmd(
 
 def add_user(
     email: str = typer.Argument(..., help="User email address"),
-    password: str | None = typer.Option(None, "--password", "-p", help="Password (generated if not provided)"),
-    no_verify: bool = typer.Option(False, "--no-verify", help="Skip email verification (auto-confirm)"),
+    email_verified: bool = typer.Option(..., "--email-verified/--email-unverified"),
+    password_file: str = typer.Option(..., "--password-file", help="New private file for the temporary password"),
 ) -> None:
     admin, _runtime = _get_admin_client(require_profile=True)
-    temp_password = password or generate_temporary_password()
-    is_temp = password is None
-    create_user(
-        admin,
-        email=email,
-        temporary_password=temp_password,
-        email_verified=no_verify,
-        suppress_message=True,
-    )
-    if no_verify and password:
-        set_user_password(admin, email=email, password=password, permanent=True)
-        ccyo_out.info(f"Created user: {email}")
-        ccyo_out.info("Password set (permanent)")
-        return
+    with secret_destination(password_file) as deliver:
+        if deliver is None:
+            raise typer.BadParameter("A password file is required")
+        password = generate_temporary_password()
+        deliver(password)
+        create_user(
+            admin, email=email, temporary_password=password, email_verified=email_verified, suppress_message=True
+        )
     ccyo_out.info(f"Created user: {email}")
-    if is_temp:
-        ccyo_out.info(f"Temporary password: {temp_password}")
-        ccyo_out.info("User must change password on first login")
-    else:
-        ccyo_out.info("Password set (temporary - must change on first login)")
 
 
 def list_users_cmd(
@@ -100,6 +91,10 @@ def list_users_cmd(
 ) -> None:
     admin, _runtime = _get_admin_client(require_profile=True)
     users = list_users(admin, limit=limit)
+    if get_context().json_mode:
+        rows = [{"username": row["Username"], "status": row.get("UserStatus")} for row in users]
+        ccyo_out.emit_json({"users": rows, "total": len(rows)})
+        return
     for user in users:
         attrs = {attr["Name"]: attr["Value"] for attr in user.get("Attributes", [])}
         ccyo_out.info(
@@ -109,12 +104,14 @@ def list_users_cmd(
 
 
 def export_users_cmd(
-    output: str = typer.Option("cognito_users.log", "--output", "-o", help="Output file path"),
+    output: str = typer.Option(..., "--output", "-o", help="New owner-only file for the user export"),
 ) -> None:
     admin, _runtime = _get_admin_client(require_profile=True)
     payload = export_users(admin)
-    with open(output, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, indent=2, default=str)
+    with secret_destination(output) as deliver:
+        if deliver is None:
+            raise typer.BadParameter("An explicit output file is required")
+        deliver(json.dumps(payload, indent=2, default=str))
     ccyo_out.info(f"Exported {payload['user_count']} users to: {output}")
 
 
@@ -171,7 +168,7 @@ def register(registry: CommandRegistry, spec: CliSpec | None = None) -> None:
     )
     registry.add_command(None, "list-users", list_users_cmd, help_text="List all Cognito users.", policy=READ_POLICY)
     registry.add_command(
-        None, "export", export_users_cmd, help_text="Export all Cognito users to a log file.", policy=READ_POLICY
+        None, "export", export_users_cmd, help_text="Export all Cognito users to a private file.", policy=MUTATE_POLICY
     )
     registry.add_command(
         None, "delete-user", delete_user_cmd, help_text="Delete a single Cognito user.", policy=MUTATE_POLICY

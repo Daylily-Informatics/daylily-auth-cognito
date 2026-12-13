@@ -29,7 +29,7 @@ def _write_yaml(path: Path, payload: dict[str, object]) -> Path:
 def _set_active_config(monkeypatch: pytest.MonkeyPatch, path: Path | None) -> None:
     monkeypatch.setattr(
         "daylily_auth_cognito.cli.config.get_context",
-        lambda: SimpleNamespace(config_path=path),
+        lambda: SimpleNamespace(settings=SimpleNamespace(config=SimpleNamespace(path=path) if path else None)),
     )
 
 
@@ -49,7 +49,7 @@ AWS_PROFILE: dev-profile
         errors = validate_config_text("COGNITO_REGION: [")
 
         assert len(errors) == 1
-        assert errors[0].startswith("Invalid YAML:")
+        assert errors[0].startswith("Invalid YAML")
 
     def test_rejects_legacy_context_store_yaml(self) -> None:
         errors = validate_config_text("contexts: {}\nactive_context: dev\n", require_required_keys=False)
@@ -234,12 +234,14 @@ class TestRuntimeResolution:
         monkeypatch.setenv("AWS_PROFILE", "env-profile")
         monkeypatch.setenv("AWS_REGION", "us-west-2")
 
-        runtime = resolve_runtime_config(require_config=False, require_required_keys=False)
+        with pytest.raises(ConfigError, match="AWS region not set"):
+            resolve_runtime_config(require_config=False, require_required_keys=False)
+        runtime = resolve_runtime_config(region="eu-west-1", require_config=False, require_required_keys=False)
 
         assert runtime.path == path
         assert runtime.values == {}
-        assert runtime.aws_profile == "env-profile"
-        assert runtime.aws_region == "us-west-2"
+        assert runtime.aws_profile is None
+        assert runtime.aws_region == "eu-west-1"
 
     def test_resolve_runtime_config_errors_without_region(
         self,

@@ -14,6 +14,7 @@ from daylily_auth_cognito.cli.config import ConfigError, active_config_path, loa
 from .config import (
     MUTATE_POLICY,
     _get_admin_client,
+    _parse_tags,
     _resolve_google_client_details,
     _write_effective_config,
 )
@@ -28,6 +29,7 @@ def add_google_idp(
     region: str | None = typer.Option(None, "--region", help="AWS region to use"),
     google_client_id: str | None = typer.Option(None, "--google-client-id", help="Google OAuth client ID"),
     google_client_secret: str | None = typer.Option(None, "--google-client-secret", help="Google OAuth client secret"),
+    attribute_map: str = typer.Option(..., "--attribute-map", help="Comma-separated Cognito=Google claim pairs"),
     google_client_json: str | None = typer.Option(
         None, "--google-client-json", help="Path to Google OAuth client JSON"
     ),
@@ -52,31 +54,26 @@ def add_google_idp(
         client_id=client_id,
         google_client_id=resolved_google_id,
         google_client_secret=resolved_google_secret,
+        attribute_mapping=_parse_tags(attribute_map),
         scopes=scopes,
     )
     ccyo_out.info(f"Enabled Google provider on app client: {result['client_name']} ({result['client_id']})")
 
 
 def setup_with_google(
-    pool_name: str = typer.Option("ursa-users", "--name", "-n", help="User pool name"),
-    client_name: str | None = typer.Option(None, "--client-name", help="App client name (default: <pool-name>-client)"),
-    domain_prefix: str | None = typer.Option(
-        None, "--domain-prefix", help="Hosted UI domain prefix (default: pool name)"
-    ),
+    pool_name: str = typer.Option(..., "--name", "-n", help="User pool name"),
+    client_name: str = typer.Option(..., "--client-name", help="Registered client name"),
+    domain_prefix: str | None = typer.Option(None, "--domain-prefix", help="Explicit hosted login domain prefix"),
     attach_domain: bool = typer.Option(
         True, "--attach-domain/--no-attach-domain", help="Attach/ensure Cognito Hosted UI domain"
     ),
-    port: int = typer.Option(8001, "--port", "-p", help="Server port for callback URL"),
-    callback_path: str = typer.Option(
-        "/auth/callback", "--callback-path", help="Callback path used with --port when --callback-url is not set"
-    ),
-    callback_url: str | None = typer.Option(None, "--callback-url", help="Full callback URL override"),
+    callback_url: str = typer.Option(..., "--callback-url", help="Registered callback URL"),
     logout_url: str | None = typer.Option(None, "--logout-url", help="Optional logout URL for app client"),
     profile: str | None = typer.Option(None, "--profile", help="AWS profile to use"),
     region: str | None = typer.Option(None, "--region", help="AWS region to use"),
     print_exports: bool = typer.Option(False, "--print-exports", help="Print export commands for the caller shell"),
     autoprovision: bool = typer.Option(False, "--autoprovision", help="Reuse existing app client when present"),
-    generate_secret: bool = typer.Option(False, "--generate-secret", help="Create app client with secret"),
+    secret_file: str | None = typer.Option(None, "--secret-file", help="New private file for a confidential client"),
     oauth_flows: str = typer.Option("code", "--oauth-flows", help="Comma-separated OAuth flows"),
     scopes: str = typer.Option("openid,email,profile", "--scopes", help="Comma-separated OAuth scopes"),
     idps: str = typer.Option("COGNITO", "--idp", help="Comma-separated identity providers"),
@@ -93,26 +90,30 @@ def setup_with_google(
     tags: str | None = typer.Option(None, "--tags", help="Comma-separated tags in key=value format"),
     google_client_id: str | None = typer.Option(None, "--google-client-id", help="Google OAuth client ID"),
     google_client_secret: str | None = typer.Option(None, "--google-client-secret", help="Google OAuth client secret"),
+    attribute_map: str = typer.Option(..., "--attribute-map", help="Comma-separated Cognito=Google claim pairs"),
     google_client_json: str | None = typer.Option(
         None, "--google-client-json", help="Path to Google OAuth client JSON"
     ),
     google_scopes: str = typer.Option("openid email profile", "--google-scopes", help="Google authorize scopes"),
 ) -> None:
-    resolved_client_name = client_name or f"{pool_name}-client"
+    resolved_google_id, resolved_google_secret = _resolve_google_client_details(
+        google_client_id=google_client_id,
+        google_client_secret=google_client_secret,
+        google_client_json=google_client_json,
+    )
+    resolved_client_name = client_name
     setup(
         pool_name=pool_name,
         client_name=resolved_client_name,
         domain_prefix=domain_prefix,
         attach_domain=attach_domain,
-        port=port,
-        callback_path=callback_path,
         callback_url=callback_url,
         logout_url=logout_url,
         profile=profile,
         region=region,
         print_exports=print_exports,
         autoprovision=autoprovision,
-        generate_secret=generate_secret,
+        secret_file=secret_file,
         oauth_flows=oauth_flows,
         scopes=scopes,
         idps=idps,
@@ -124,11 +125,6 @@ def setup_with_google(
         mfa=mfa,
         tags=tags,
     )
-    resolved_google_id, resolved_google_secret = _resolve_google_client_details(
-        google_client_id=google_client_id,
-        google_client_secret=google_client_secret,
-        google_client_json=google_client_json,
-    )
     add_google_idp(
         pool_name=pool_name,
         app_name=resolved_client_name,
@@ -138,6 +134,7 @@ def setup_with_google(
         google_client_id=resolved_google_id,
         google_client_secret=resolved_google_secret,
         google_client_json=None,
+        attribute_map=attribute_map,
         scopes=google_scopes,
     )
     current_values = load_config_file(active_config_path(), require_required_keys=True)

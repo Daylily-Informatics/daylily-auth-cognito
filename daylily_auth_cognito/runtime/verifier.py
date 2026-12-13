@@ -1,112 +1,158 @@
-"""Verification-only Cognito bearer token handling."""
+"""Verified Cognito ID, delegated access and client-credentials evidence."""
 
 from __future__ import annotations
 
-import logging
+import re
 import time
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any
 
-from fastapi import HTTPException, status
+from jose import jwt
+from jose.exceptions import JOSEError
 
-from .jwks import JWKSCache, verify_token_with_jwks
-
-try:
-    from jose import JWTError, jwt
-except (ImportError, SyntaxError):
-    JWTError = Exception
-    jwt = None
-
-LOGGER = logging.getLogger("daylily_auth_cognito.runtime.verifier")
+from ..errors import AccessDenied, InvalidCredentials
+from .jwks import JWKSCache, issuer_keys
 
 
-@dataclass
-class CognitoTokenVerifier:
-    """Verification-only boundary for Cognito JWTs."""
+@dataclass(frozen=True, slots=True)
+class VerifiedIdentity:
+    issuer: str
+    subject: str
+    client_id: str
+    expires_at: int
+    claims: Mapping[str, Any] = field(repr=False)
 
+
+@dataclass(frozen=True, slots=True)
+class VerifiedAccess:
+    issuer: str
+    subject: str
+    client_id: str
+    expires_at: int
+    scopes: frozenset[str]
+    claims: Mapping[str, Any] = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class VerifiedMachine:
+    issuer: str
+    client_id: str
+    expires_at: int
+    scopes: frozenset[str]
+    claims: Mapping[str, Any] = field(repr=False)
+
+
+def _freeze(value: Any) -> Any:
+    if isinstance(value, dict):
+        return MappingProxyType({k: _freeze(v) for k, v in value.items()})
+    if isinstance(value, list):
+        return tuple(map(_freeze, value))
+    return value
+
+
+def _decode(
+    token: str,
+    keys: JWKSCache,
+    *,
+    audience: str | None,
+    access_token: str | None = None,
+) -> Mapping[str, Any]:
+    try:
+        header = jwt.get_unverified_header(token)
+        kid = header.get("kid")
+        if header.get("alg") != "RS256" or not isinstance(kid, str) or not kid:
+            raise InvalidCredentials("Invalid token header")
+        claims = jwt.decode(
+            token,
+            keys.get_key(kid),
+            algorithms=["RS256"],
+            issuer=keys.issuer,
+            audience=audience,
+            access_token=access_token,
+            options={"require_exp": True, "require_iss": True, "require_sub": True, "verify_aud": audience is not None},
+        )
+    except (JOSEError, TypeError, ValueError, AttributeError, OverflowError, KeyError, IndexError):
+        raise InvalidCredentials("Invalid or expired token") from None
+    if type(claims["exp"]) is not int or claims["exp"] <= time.time():
+        raise InvalidCredentials("Invalid token expiry")
+    if not isinstance(claims["sub"], str) or not claims["sub"].strip():
+        raise InvalidCredentials("Missing subject")
+    if claims.get("aud") != audience or ("aud" in claims and audience is None):
+        raise InvalidCredentials("Unexpected token audience")
+    return _freeze(claims)
+
+
+def _scopes(claims: Mapping[str, Any], required: frozenset[str]) -> frozenset[str]:
+    if not isinstance(required, frozenset) or any(
+        not isinstance(s, str) or not s or len(s.split()) != 1 or s != s.strip() for s in required
+    ):
+        raise ValueError("required_scopes must be a frozenset of scope names")
+    value = claims.get("scope", "")
+    if not isinstance(value, str):
+        raise InvalidCredentials("Invalid scope claim")
+    granted = frozenset(value.split())
+    if not granted.issuperset(required):
+        raise AccessDenied("Insufficient scope")
+    return granted
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CognitoVerifier:
     region: str
     user_pool_id: str
-    app_client_id: str
-    cache: JWKSCache | None = None
+    client_id: str
+    resource: str | None = None
+    keys: JWKSCache = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        if not self.region:
-            raise ValueError("region is required")
-        if not self.user_pool_id:
-            raise ValueError("user_pool_id is required")
-        if not self.app_client_id:
-            raise ValueError("app_client_id is required")
-        if self.cache is None:
-            self.cache = JWKSCache(self.region, self.user_pool_id)
+        if not re.fullmatch(r"[a-z0-9-]+", self.region) or not re.fullmatch(
+            re.escape(self.region) + r"_[A-Za-z0-9]+", self.user_pool_id
+        ):
+            raise ValueError("Supply the pool ID and its region")
+        if not self.client_id.strip() or self.client_id != self.client_id.strip():
+            raise ValueError("Supply the registered client ID")
+        if self.resource is not None and not self.resource.strip():
+            raise ValueError("An explicit resource must be nonempty")
+        issuer = f"https://cognito-idp.{self.region}.amazonaws.com/{self.user_pool_id}"
+        object.__setattr__(self, "keys", issuer_keys(issuer, issuer + "/.well-known/jwks.json"))
 
-    def verify_id_token(self, token: str, *, access_token: str | None = None) -> dict[str, Any]:
-        """Verify an ID token for this exact pool and app client."""
-        if jwt is None:
-            raise ImportError("python-jose is required for JWT verification")
-        if not token:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="ID token is required")
-        try:
-            claims = verify_token_with_jwks(
-                token,
-                self.region,
-                self.user_pool_id,
-                cache=self.cache,
-                audience=self.app_client_id,
-                access_token=access_token,
-            )
-            if claims.get("token_use") != "id" or claims.get("aud") != self.app_client_id or not claims.get("sub"):
-                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid ID token")
-            expiration = claims.get("exp")
-            if not isinstance(expiration, (int, float)) or expiration <= time.time():
-                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid ID token expiry")
-            return claims
-        except HTTPException:
-            raise
-        except (KeyError, RuntimeError, JWTError) as exc:
-            LOGGER.warning("ID token rejected by verification: %s", type(exc).__name__)
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid ID token") from exc
+    def verify_id(self, token: str, *, access_token: str | None = None) -> VerifiedIdentity:
+        claims = _decode(token, self.keys, audience=self.client_id, access_token=access_token)
+        if claims.get("token_use") != "id":
+            raise InvalidCredentials("ID token required")
+        return VerifiedIdentity(self.keys.issuer, claims["sub"], self.client_id, claims["exp"], claims)
 
-    def verify_token(self, token: str, *, verify_signature: bool = True) -> dict[str, Any]:
-        if jwt is None:
-            raise ImportError(
-                "python-jose is required for JWT verification. Install with: pip install 'python-jose[cryptography]'"
-            )
+    def _access(self, token: str) -> Mapping[str, Any]:
+        claims = _decode(token, self.keys, audience=self.resource)
+        if claims.get("token_use") != "access" or claims.get("client_id") != self.client_id:
+            raise InvalidCredentials("Wrong token use or client")
+        return claims
 
-        try:
-            if verify_signature:
-                claims = verify_token_with_jwks(token, self.region, self.user_pool_id, cache=self.cache)
-            else:
-                jwt.get_unverified_header(token)
-                claims = jwt.decode(
-                    token,
-                    key="",
-                    options={"verify_signature": False, "verify_exp": False},
-                )
+    def verify_access(self, token: str, *, required_scopes: frozenset[str]) -> VerifiedAccess:
+        claims = self._access(token)
+        if claims["sub"] == self.client_id:
+            raise InvalidCredentials("User access token required")
+        return VerifiedAccess(
+            self.keys.issuer,
+            claims["sub"],
+            self.client_id,
+            claims["exp"],
+            _scopes(claims, required_scopes),
+            claims,
+        )
 
-            if "exp" in claims and claims["exp"] < time.time():
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Token has expired",
-                )
-
-            if claims.get("client_id") != self.app_client_id:
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Invalid token audience",
-                )
-
-            return claims
-        except HTTPException:
-            raise
-        except (KeyError, RuntimeError) as exc:
-            LOGGER.error("JWKS verification error: %s", exc)
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication token",
-            ) from exc
-        except JWTError as exc:
-            LOGGER.error("JWT validation error: %s", exc)
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid authentication token",
-            ) from exc
+    def verify_machine(self, token: str, *, required_scopes: frozenset[str]) -> VerifiedMachine:
+        if not required_scopes:
+            raise ValueError("At least one machine scope is required")
+        claims = self._access(token)
+        if claims["sub"] != self.client_id:
+            raise InvalidCredentials("Machine access token required")
+        return VerifiedMachine(
+            self.keys.issuer,
+            self.client_id,
+            claims["exp"],
+            _scopes(claims, required_scopes),
+            claims,
+        )

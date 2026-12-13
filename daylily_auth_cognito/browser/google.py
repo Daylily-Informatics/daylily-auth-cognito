@@ -1,111 +1,45 @@
-"""Google OAuth HTTP helpers for Cognito browser flows."""
+"""Direct Google OpenID Connect. Google federation via Cognito uses Cognito instead."""
 
 from __future__ import annotations
 
-import json
-import logging
-import secrets
-import socket
-import urllib.error
 import urllib.parse
-import urllib.request
+from dataclasses import dataclass, field
 from typing import Any
 
-LOGGER = logging.getLogger("daylily_auth_cognito.browser.google")
+from ..errors import InvalidCredentials
+from ..runtime import VerifiedIdentity
+from ..runtime.jwks import issuer_keys
+from ..runtime.verifier import _decode
+from .oauth import _exchange
 
-GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
-GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
-GOOGLE_USERINFO_ENDPOINT = "https://openidconnect.googleapis.com/v1/userinfo"
-DEFAULT_SCOPES = "openid email profile"
-
-
-def generate_state_token() -> str:
-    return secrets.token_hex(32)
+_ISSUER = "https://accounts.google.com"
 
 
-def build_google_authorization_url(
-    *,
-    client_id: str,
-    redirect_uri: str,
-    state: str | None = None,
-    scope: str = DEFAULT_SCOPES,
-    login_hint: str | None = None,
-    hd: str | None = None,
-    nonce: str | None = None,
-    access_type: str = "offline",
-    prompt: str | None = None,
-) -> str:
-    params: dict[str, str] = {
-        "client_id": client_id,
-        "redirect_uri": redirect_uri,
-        "response_type": "code",
-        "scope": scope,
-        "access_type": access_type,
-    }
-    if state:
-        params["state"] = state
-    if login_hint:
-        params["login_hint"] = login_hint
-    if hd:
-        params["hd"] = hd
-    if nonce:
-        params["nonce"] = nonce
-    if prompt:
-        params["prompt"] = prompt
-    return f"{GOOGLE_AUTH_ENDPOINT}?{urllib.parse.urlencode(params)}"
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Google:
+    client_id: str
+    client_secret: str = field(repr=False)
 
+    def __post_init__(self) -> None:
+        if not self.client_id.strip() or not self.client_secret.strip():
+            raise ValueError("Direct Google login requires a client ID and secret")
 
-def exchange_google_code_for_tokens(
-    *,
-    client_id: str,
-    client_secret: str,
-    code: str,
-    redirect_uri: str,
-) -> dict[str, Any]:
-    data = {
-        "client_id": client_id,
-        "client_secret": client_secret,
-        "code": code,
-        "redirect_uri": redirect_uri,
-        "grant_type": "authorization_code",
-    }
-    request = urllib.request.Request(
-        GOOGLE_TOKEN_ENDPOINT,
-        data=urllib.parse.urlencode(data).encode("utf-8"),
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=10) as response:
-            body = response.read().decode("utf-8")
-            return json.loads(body)
-    except socket.timeout as exc:
-        raise RuntimeError("Google token exchange timed out") from exc
-    except urllib.error.HTTPError as exc:
-        error_body = exc.read().decode("utf-8") if exc.fp else ""
-        raise RuntimeError(f"Google token exchange failed: HTTP {exc.code} - {error_body}") from exc
-    except urllib.error.URLError as exc:
-        if isinstance(exc.reason, socket.timeout):
-            raise RuntimeError("Google token exchange timed out") from exc
-        raise RuntimeError(f"Google token exchange failed: {exc.reason}") from exc
+    @property
+    def binding(self) -> tuple[str, ...]:
+        return (_ISSUER, self.client_id)
 
+    def _authorize(self, params: dict[str, str], *, renewable: bool) -> str:
+        if renewable:
+            params.update(access_type="offline", prompt="consent")
+        return _ISSUER + "/o/oauth2/v2/auth?" + urllib.parse.urlencode(params)
 
-def fetch_google_userinfo(access_token: str) -> dict[str, Any]:
-    request = urllib.request.Request(
-        GOOGLE_USERINFO_ENDPOINT,
-        headers={"Authorization": f"Bearer {access_token}"},
-        method="GET",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=10) as response:
-            body = response.read().decode("utf-8")
-            return json.loads(body)
-    except socket.timeout as exc:
-        raise RuntimeError("Google userinfo fetch timed out") from exc
-    except urllib.error.HTTPError as exc:
-        error_body = exc.read().decode("utf-8") if exc.fp else ""
-        raise RuntimeError(f"Google userinfo request failed: HTTP {exc.code} - {error_body}") from exc
-    except urllib.error.URLError as exc:
-        if isinstance(exc.reason, socket.timeout):
-            raise RuntimeError("Google userinfo fetch timed out") from exc
-        raise RuntimeError(f"Google userinfo request failed: {exc.reason}") from exc
+    def _redeem(self, fields: dict[str, str]) -> dict[str, Any]:
+        fields["client_secret"] = self.client_secret
+        return _exchange("https://oauth2.googleapis.com/token", fields)
+
+    def _verify(self, id_token: str, access_token: str) -> VerifiedIdentity:
+        keys = issuer_keys(_ISSUER, "https://www.googleapis.com/oauth2/v3/certs")
+        claims = _decode(id_token, keys, audience=self.client_id, access_token=access_token)
+        if "azp" in claims and claims["azp"] != self.client_id:
+            raise InvalidCredentials("Wrong authorized party")
+        return VerifiedIdentity(_ISSUER, claims["sub"], self.client_id, claims["exp"], claims)
