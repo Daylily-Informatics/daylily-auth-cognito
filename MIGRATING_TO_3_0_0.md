@@ -1,4 +1,12 @@
-# Migrate to daylily-auth-cognito 3.1.1
+# Migrate to daylily-auth-cognito 3.2.0
+
+## From 3.1.x
+
+The 3.2 reader accepts 3.1 cookies when the key, scope and lifetimes are unchanged. Existing constructors issue identity-only cookies until you opt in. First upgrade every reader. Older workers reject cookies containing application context or a deadline. For a custom server store, persist and restore `Session.context` and `Session.valid_until` on both creation and rotation.
+
+1. Set `context_fields` on each backend to the top-level fields this service accepts. Check any required values, types, tenant binding and current permissions in the application. Reauthenticate sessions that lack required data.
+2. Return `SessionProfile(subject, context, valid_until)` from a login resolver, or pass `context=` and an optional `valid_until=` to `Browser.establish` for a verified broker handoff.
+3. Read `Browser.current(request).context`. Use `Browser.replace_context` for a complete replacement after revalidation. Keep the original grant deadline or shorten it. [Application context examples](docs/browser.md#application-context).
 
 ## From 3.1.0
 
@@ -10,15 +18,15 @@ Existing `Sessions(store=..., lifetime=..., authorize=...)` consumers keep their
 
 ## From 2.x
 
-Replace retired imports and deploy the new session storage contract together. Signed cookies are available again, with a smaller, versioned identity format. The 3.1 reader accepts no 2.x payloads or arbitrary `app_context`. Remove the old middleware for this session and prompt users to sign in again.
+Remove the old principal middleware and require fresh sign-in. The 3.2 reader rejects 2.x cookies. Map verified `user_sub` and the trusted issuer to `Subject`. Select the profile fields the service actually reads, including `app_context` if needed. Convert tuples and sets to lists, dates to strings and identifiers to their canonical wire representation. Derive duplicate UI fields after loading. Never copy an entire request session or provider response into the cookie.
 
 ## Select dependencies
 
-Install `daylily-auth-cognito==3.1.1` for token verification and both provider-neutral session backends. Use `[web]` for FastAPI and Starlette, `[admin]` for boto3, and `[cli]` for `daycog` and the flat YAML loader. The CLI extra includes admin. Applications using the CLI and HTTP adapters together need `daylily-auth-cognito[web,cli]==3.1.1`.
+Install `daylily-auth-cognito==3.2.0` for token verification and both provider-neutral session backends. Use `[web]` for FastAPI and Starlette, `[admin]` for boto3, and `[cli]` for `daycog` and the flat YAML loader. The CLI extra includes admin. Applications using the CLI and HTTP adapters together need `daylily-auth-cognito[web,cli]==3.2.0`.
 
 | Cognito release with the `cli` extra | Required CLI Core |
 | --- | --- |
-| 3.1.1 | `cli-core-yo==3.0.2` |
+| 3.2.0, 3.1.1 | `cli-core-yo==3.0.2` |
 | 3.1.0 | `cli-core-yo==3.0.1` |
 | 3.0.0 | `cli-core-yo==3.0.0` |
 
@@ -26,7 +34,7 @@ Install `daylily-auth-cognito==3.1.1` for token verification and both provider-n
 
 All imports below are under `daylily_auth_cognito`. The root exports only `__version__`.
 
-| 2.x | 3.1.1 |
+| 2.x | 3.2.0 |
 | --- | --- |
 | `CognitoTokenVerifier` | `runtime.CognitoVerifier(region=..., user_pool_id=..., client_id=...)`. Use named arguments. |
 | `verify_id_token` | `verify_id` returns `VerifiedIdentity`. Pass the paired access token to validate a provider’s `at_hash`. |
@@ -36,8 +44,8 @@ All imports below are under `daylily_auth_cognito`. The root exports only `__ver
 | `create_auth_dependency` | `web.bearer_dependency` bound to an access or machine verifier with explicit scopes. See [examples](docs/verification.md). |
 | `CognitoWebSessionConfig` and `configure_session_middleware` | Select `sessions.Sessions` or `sessions.SignedCookieSessions`, pass it to `web.Browser`, and configure a separate `browser.Login` for each direct flow. |
 | `start_cognito_login` and `complete_cognito_callback` | `Browser.start` and `Browser.finish`. Supply a transaction store. Bind PKCE, state and nonce per attempt. |
-| Raw token callback resolver | `resolve(VerifiedIdentity) -> Subject`. Only the registered `credential_handler` receives renewable credentials. |
-| `SessionPrincipal` and arbitrary `app_context` | `sessions.Subject(issuer, subject)`. Server-side sessions can also hold an opaque grant reference. Store service-specific data and check live permissions in the application. |
+| Raw token callback resolver | `resolve(VerifiedIdentity)` returns a `Subject` or `SessionProfile`. Only the registered `credential_handler` receives renewable credentials. |
+| `SessionPrincipal` and `app_context` | Use `sessions.Subject(issuer, subject)` and configured `Session.context` fields. Only server-side sessions can hold a separate opaque grant reference. |
 | `store_session_principal`, `load_session_principal` and `clear_session_principal` | `Browser.establish`, `current` and `logout`. Only server-side `renew` atomically invalidates the old handle. |
 | Google authorization, exchange and user-info helpers | `browser.Google` for direct Google login or `browser.Cognito(identity_provider="Google", ...)` for federation. Obtain claims from the verified result. |
 | `build_logout_url` | `Cognito.logout_url(logout_uri=...)` for a registered sign-out destination. Begin another sign-in explicitly. |

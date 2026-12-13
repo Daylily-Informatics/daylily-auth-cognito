@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from .browser import Login
 from .errors import AccessDenied, AuthError, InvalidCredentials, Unavailable
 from .runtime import VerifiedAccess, VerifiedMachine
-from .sessions import _COOKIE_LIMIT, Session, Sessions, SignedCookieSessions, Subject
+from .sessions import _COOKIE_LIMIT, Session, SessionContext, Sessions, SignedCookieSessions, Subject
 
 
 def auth_error(request: Request, exc: AuthError) -> JSONResponse:
@@ -106,7 +106,14 @@ class Browser:
         response = RedirectResponse(result.return_path, status_code=303)
         response.headers["Referrer-Policy"] = "no-referrer"
         response.delete_cookie(name, secure=True, httponly=True, samesite="lax")
-        self.establish(request, response, result.subject, grant_reference=result.grant_reference)
+        self.establish(
+            request,
+            response,
+            result.subject,
+            grant_reference=result.grant_reference,
+            context=result.context,
+            valid_until=result.valid_until,
+        )
         return response
 
     def establish(
@@ -116,11 +123,29 @@ class Browser:
         identity: Subject,
         *,
         grant_reference: str | None = None,
+        context: SessionContext | None = None,
+        valid_until: int | None = None,
     ) -> None:
         """Call after the application has authenticated the broker handoff or direct login."""
         self._revoke_stored_session(request)
-        handle = self.sessions.create(identity, grant_reference=grant_reference)
-        self._set(response, self.cookie, handle, self.sessions.lifetime)
+        handle, seconds = self.sessions.create_cookie(
+            identity, grant_reference=grant_reference, context=context, valid_until=valid_until
+        )
+        self._set(response, self.cookie, handle, seconds)
+
+    def replace_context(
+        self,
+        request: Request,
+        response: Response,
+        *,
+        context: SessionContext,
+        valid_until: int | None = None,
+    ) -> None:
+        """Issue a complete application snapshot with the same identity and no extra lifetime."""
+        handle, seconds = self.sessions.replace_context(
+            request.cookies.get(self.cookie, ""), context=context, valid_until=valid_until
+        )
+        self._set(response, self.cookie, handle, seconds)
 
     def current(self, request: Request) -> Session:
         return self.sessions.load(request.cookies.get(self.cookie, ""))

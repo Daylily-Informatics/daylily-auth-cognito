@@ -5,6 +5,7 @@
 | Upgrade a service | [Breaking changes and replacements](../MIGRATING_TO_3_0_0.md) |
 | Verify user access, application access or identity | [Verification](verification.md) |
 | Choose a server-side store or signed cookies | [Backend comparison and constructors](browser.md#select-the-backend) |
+| Carry a profile, update nested fields or limit a grant | [Application context](browser.md#application-context) and [worker and browser examples](../tests/test_session_context.py) |
 | Integrate a provider, broker or credential handler | [Sessions and browser login](browser.md) |
 | Provision users and clients or configure daycog | [Administrator guide](operators.md) |
 
