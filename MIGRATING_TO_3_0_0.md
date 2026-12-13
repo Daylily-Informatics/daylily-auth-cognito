@@ -1,4 +1,8 @@
-# Migrate to daylily-auth-cognito 3.1.0
+# Migrate to daylily-auth-cognito 3.1.1
+
+## From 3.1.0
+
+The current CLI extra requires [cli-core-yo 3.0.2](https://github.com/Daylily-Informatics/cli-core-yo/blob/3.0.2/docs/migration-v3.md). If you pin both packages, update them together and regenerate the application lockfile. Existing 3.1.0 sessions and command registrations require no migration.
 
 ## From 3.0.0
 
@@ -10,15 +14,19 @@ Replace retired imports and deploy the new session storage contract together. Si
 
 ## Select dependencies
 
-Install `daylily-auth-cognito==3.1.0` for token verification and both provider-neutral session backends. Use `[web]` for FastAPI and Starlette, `[admin]` for boto3, and `[cli]` for `daycog` and the flat YAML loader. The CLI extra includes admin. Applications using the CLI and HTTP adapters together need `daylily-auth-cognito[web,cli]==3.1.0`.
+Install `daylily-auth-cognito==3.1.1` for token verification and both provider-neutral session backends. Use `[web]` for FastAPI and Starlette, `[admin]` for boto3, and `[cli]` for `daycog` and the flat YAML loader. The CLI extra includes admin. Applications using the CLI and HTTP adapters together need `daylily-auth-cognito[web,cli]==3.1.1`.
 
-The 3.1.0 CLI extra requires [cli-core-yo 3.0.1](https://github.com/Daylily-Informatics/cli-core-yo/blob/3.0.1/docs/migration-v3.md) for corrected handling of unsupported JSON output. The published 3.0.0 CLI extra requires `cli-core-yo==3.0.0`. Update both pins together if your application also depends directly on CLI Core. Remove incompatible 2.x CLI pins from the same environment.
+| Cognito release with the `cli` extra | Required CLI Core |
+| --- | --- |
+| 3.1.1 | `cli-core-yo==3.0.2` |
+| 3.1.0 | `cli-core-yo==3.0.1` |
+| 3.0.0 | `cli-core-yo==3.0.0` |
 
 ## Replace public entry points
 
 All imports below are under `daylily_auth_cognito`. The root exports only `__version__`.
 
-| 2.x | 3.1.0 |
+| 2.x | 3.1.1 |
 | --- | --- |
 | `CognitoTokenVerifier` | `runtime.CognitoVerifier(region=..., user_pool_id=..., client_id=...)`. Use named arguments. |
 | `verify_id_token` | `verify_id` returns `VerifiedIdentity`. Pass the paired access token to validate a provider’s `at_hash`. |

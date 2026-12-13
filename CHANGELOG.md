@@ -1,5 +1,9 @@
 # Changelog
 
+## 3.1.1
+
+* The `cli` extra pins [cli-core-yo 3.0.2](https://pypi.org/project/cli-core-yo/3.0.2/). Update matching direct constraints together. The session backends and `daycog` command interfaces are unchanged.
+
 ## 3.1.0
 
 * Choose the session backend at startup. `Sessions(store=...)` keeps the 3.0 server-side contract. `SignedCookieSessions(...)` signs a minimal, readable identity and bounds renewal by the original sign-in time. Both require live authorization.

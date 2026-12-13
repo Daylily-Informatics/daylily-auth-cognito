@@ -1,19 +1,21 @@
 # daylily-auth-cognito
 
-Verify Cognito tokens, run a browser login, or manage sessions from a trusted external broker. Version 3.1.0 requires Python 3.12 or later. The application decides who may act on a resource.
+Verify Cognito tokens, run a browser login, or manage sessions from a trusted external broker. Version 3.1.1 requires Python 3.12 or later. The application decides who may act on a resource.
 
-**Upgrading?** Existing 3.0 server sessions keep their constructor. Moving from 2.x or switching backends requires a fresh sign-in. See the [migration guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.0/MIGRATING_TO_3_0_0.md).
+**Upgrading?** Existing 3.0 server sessions keep their constructor. Moving from 2.x or switching backends requires a fresh sign-in. See the [migration guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.1/MIGRATING_TO_3_0_0.md).
 
 ## Install by capability
 
 | Requirement | Includes |
 | --- | --- |
-| `daylily-auth-cognito==3.1.0` | Token verification, browser protocols, both session backends and email policy |
-| `daylily-auth-cognito[web]==3.1.0` | FastAPI dependencies and Starlette cookie and redirect helpers |
-| `daylily-auth-cognito[admin]==3.1.0` | Cognito user, pool, password and app-client operations via boto3 |
-| `daylily-auth-cognito[cli]==3.1.0` | Administration, `daycog`, YAML configuration and `cli-core-yo==3.0.1` |
+| `daylily-auth-cognito==3.1.1` | Token verification, browser protocols, both session backends and email policy |
+| `daylily-auth-cognito[web]==3.1.1` | FastAPI dependencies and Starlette cookie and redirect helpers |
+| `daylily-auth-cognito[admin]==3.1.1` | Cognito user, pool, password and app-client operations via boto3 |
+| `daylily-auth-cognito[cli]==3.1.1` | Administration, `daycog` and YAML configuration |
 
-Combine extras in one requirement, for example `python -m pip install 'daylily-auth-cognito[web,admin]==3.1.0'`. The console script is present in all installations. It exits with an installation instruction if its CLI dependencies are missing.
+Combine extras in one requirement, for example `python -m pip install 'daylily-auth-cognito[web,admin]==3.1.1'`. The console script is present in all installations. It exits with an installation instruction if its CLI dependencies are missing.
+
+The 3.1.1 release pins [cli-core-yo 3.0.2](https://pypi.org/project/cli-core-yo/3.0.2/) in the CLI extra. Applications with a direct CLI Core constraint must use the matching version.
 
 ## Verify a user access token
 
@@ -56,4 +58,4 @@ flowchart LR
     C -->|Readable signed cookie| W
 ```
 
-[Browser and session guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.0/docs/browser.md) · [Token contracts](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.0/docs/verification.md) · [Admin and CLI](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.0/docs/operators.md) · [Examples](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.0/docs/README.md) · [Release notes](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.0/CHANGELOG.md)
+[Browser and session guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.1/docs/browser.md) · [Token contracts](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.1/docs/verification.md) · [Admin and CLI](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.1/docs/operators.md) · [Examples](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.1/docs/README.md) · [Release notes](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/3.1.1/CHANGELOG.md)

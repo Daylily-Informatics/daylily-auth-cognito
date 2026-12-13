@@ -57,7 +57,9 @@ Supply `app_client_id` and, for a confidential client, `app_client_secret` on th
 
 ## CLI Core 3
 
-The CLI extra pins [cli-core-yo 3.0.1](https://github.com/Daylily-Informatics/cli-core-yo/blob/3.0.1/docs/migration-v3.md). `daycog` uses the per-invocation settings, public command registry and explicit write policies. The entry point returns the runner status. Use global `--json` before the command. Consume one document and respect the command status. A provider error during `status` returns a failure even if it emitted a document. Mutations have no preview handler. CLI Core rejects unsupported `--dry-run` requests before dispatch.
+The CLI extra pins [cli-core-yo 3.0.2](https://github.com/Daylily-Informatics/cli-core-yo/blob/3.0.2/docs/migration-v3.md). If your service also pins CLI Core directly, use `cli-core-yo==3.0.2` in the same environment.
+
+`daycog` uses the per-invocation settings, public command registry and explicit write policies. The entry point returns the runner status. Use global `--json` before the command. Consume one document and respect the command status. A provider error during `status` returns a failure even if it emitted a document. Mutations have no preview handler. CLI Core rejects unsupported `--dry-run` requests before dispatch.
 
 ## Select configuration
 
