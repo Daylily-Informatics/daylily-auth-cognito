@@ -8,10 +8,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from ..errors import InvalidCredentials, Unavailable
-from ..runtime import CognitoVerifier, VerifiedIdentity
+from ..runtime import CognitoVerifier, VerifiedLogin
 
 
 def _https_url(url: str) -> None:
@@ -54,6 +54,7 @@ class Cognito:
     domain: str
     client_secret: str | None = field(default=None, repr=False)
     identity_provider: str | None = None
+    prompt: Literal["login", "none", "consent", "select_account"] | None = None
 
     def __post_init__(self) -> None:
         if not re.fullmatch(r"[A-Za-z0-9-]+(?:[.][A-Za-z0-9-]+)+", self.domain):
@@ -62,6 +63,10 @@ class Cognito:
             raise ValueError("Missing identity provider")
         if self.client_secret is not None and not self.client_secret.strip():
             raise ValueError("Missing confidential client secret")
+        if self.prompt not in (None, "login", "none", "consent", "select_account"):
+            raise ValueError("Unsupported Cognito prompt")
+        if self.verifier.resource is not None:
+            _https_url(self.verifier.resource)
 
     @property
     def client_id(self) -> str:
@@ -69,11 +74,22 @@ class Cognito:
 
     @property
     def binding(self) -> tuple[str, ...]:
-        return (self.verifier.keys.issuer, self.domain, self.client_id, self.identity_provider or "")
+        return (
+            self.verifier.keys.issuer,
+            self.domain,
+            self.client_id,
+            self.identity_provider or "",
+            self.prompt or "",
+            self.verifier.resource or "",
+        )
 
     def _authorize(self, params: dict[str, str], *, renewable: bool) -> str:
         if self.identity_provider:
             params["identity_provider"] = self.identity_provider
+        if self.prompt is not None:
+            params["prompt"] = self.prompt
+        if self.verifier.resource is not None:
+            params["resource"] = self.verifier.resource
         return f"https://{self.domain}/oauth2/authorize?" + urllib.parse.urlencode(params)
 
     def _redeem(self, fields: dict[str, str]) -> dict[str, Any]:
@@ -81,12 +97,8 @@ class Cognito:
             fields["client_secret"] = self.client_secret
         return _exchange(f"https://{self.domain}/oauth2/token", fields)
 
-    def _verify(self, id_token: str, access_token: str) -> VerifiedIdentity:
-        identity = self.verifier.verify_id(id_token, access_token=access_token)
-        access = self.verifier.verify_access(access_token, required_scopes=frozenset())
-        if access.subject != identity.subject:
-            raise InvalidCredentials("Token subjects differ")
-        return identity
+    def _verify(self, id_token: str, access_token: str) -> VerifiedLogin:
+        return self.verifier.verify_login(id_token, access_token, required_scopes=frozenset())
 
     def logout_url(self, *, logout_uri: str) -> str:
         """Use a fixed registered sign-out destination supplied by the application."""

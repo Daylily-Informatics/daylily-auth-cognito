@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..browser.flow import AcceptedIdentity, Credentials, _accept
+from ..browser.credentials import AcceptedIdentity, CredentialHandler, Resolver, _accept
 from ..errors import InvalidCredentials
-from ..runtime import CognitoVerifier, VerifiedIdentity
-from ..sessions import SessionProfile, Subject
+from ..runtime import CognitoVerifier
 from .client import CognitoAdminClient
 
 
@@ -41,8 +40,12 @@ class PasswordFlow:
     """Programmatic password login. Challenge sessions remain on the calling server."""
 
     admin: CognitoAdminClient
-    resolve: Callable[[VerifiedIdentity], Subject | SessionProfile]
-    credential_handler: Callable[[VerifiedIdentity, Subject, Credentials], str] | None = None
+    resolve: Resolver = field(repr=False)
+    credential_handler: CredentialHandler | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.credential_handler is not None and not isinstance(self.credential_handler, CredentialHandler):
+            raise TypeError("Supply an explicit CredentialHandler")
 
     def _result(self, response: dict[str, Any]) -> Challenge | AcceptedIdentity:
         if "ChallengeName" in response:
@@ -50,26 +53,25 @@ class PasswordFlow:
         data = response.get("AuthenticationResult", {})
         if not data.get("IdToken") or not data.get("AccessToken"):
             raise InvalidCredentials("Missing token pair")
+        received_at = int(time.time())
         verifier = CognitoVerifier(
             region=self.admin.region,
             user_pool_id=self.admin.require_user_pool_id(),
             client_id=self.admin.require_app_client_id(),
         )
-        identity = verifier.verify_id(data["IdToken"], access_token=data["AccessToken"])
-        access = verifier.verify_access(data["AccessToken"], required_scopes=frozenset())
-        if identity.subject != access.subject:
-            raise InvalidCredentials("Token subjects differ")
+        evidence = verifier.verify_login(data["IdToken"], data["AccessToken"], required_scopes=frozenset())
         return _accept(
-            identity,
+            evidence,
             {
-                "id_token": data["IdToken"],
                 "access_token": data["AccessToken"],
                 "refresh_token": data.get("RefreshToken"),
                 "expires_in": data.get("ExpiresIn"),
             },
-            (identity.issuer, verifier.client_id),
+            (evidence.identity.issuer, verifier.client_id),
             self.resolve,
             self.credential_handler,
+            fetch_userinfo=None,
+            received_at=received_at,
         )
 
     def authenticate(self, *, email: str, password: str) -> Challenge | AcceptedIdentity:

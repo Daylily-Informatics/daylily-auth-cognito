@@ -1,17 +1,20 @@
 """Browser login protocols. HTTP adapters live in daylily_auth_cognito.web."""
 
-from .flow import AcceptedIdentity, CompletedLogin, Credentials, Login, PendingLogin, Transaction, TransactionStore
+from .credentials import AcceptedIdentity, AccessCredentials, CredentialHandler, RenewableCredentials
+from .flow import CompletedLogin, Login, PendingLogin, Transaction, TransactionStore
 from .google import Google
 from .oauth import Cognito
 
 __all__ = [
     "AcceptedIdentity",
+    "AccessCredentials",
     "Cognito",
     "CompletedLogin",
-    "Credentials",
+    "CredentialHandler",
     "Google",
     "Login",
     "PendingLogin",
+    "RenewableCredentials",
     "Transaction",
     "TransactionStore",
 ]

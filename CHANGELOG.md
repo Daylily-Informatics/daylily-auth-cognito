@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.0.0
+
+* Direct and password resolvers receive `VerifiedLogin` with separate ID and access evidence. `project_claims` copies selected nested values into JSON lists and objects.
+* Direct login supports subject-checked UserInfo before account resolution. Choose access-only or renewable credential retention explicitly. Both require server-side sessions.
+* Cognito managed login accepts a fixed prompt and a per-attempt login hint. The configured access-token resource also goes into the authorization request.
+* Server stores must implement atomic `replace` for fresh authentication. Failed session issuance discards the newly staged grant. Existing signed-cookie format and live authorization requirements are unchanged.
+* The CLI extra pins `cli-core-yo==3.0.3`. See the [breaking changes and migration steps](MIGRATING_TO_4_0_0.md).
+
 ## 3.2.0
 
 * Both session backends accept opt-in application fields, including nested JSON objects, lists, booleans and nulls. Existing identity-only 3.1 cookies remain readable. Upgrade all workers before issuing the new fields.

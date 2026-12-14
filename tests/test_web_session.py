@@ -9,7 +9,7 @@ import pytest
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-from daylily_auth_cognito.browser import Cognito, Login
+from daylily_auth_cognito.browser import Cognito, CredentialHandler, Login
 from daylily_auth_cognito.errors import AuthError, InvalidCredentials, Unavailable
 from daylily_auth_cognito.sessions import SessionProfile, Sessions, SignedCookieSessions, Subject
 from daylily_auth_cognito.web import Browser, auth_error
@@ -24,10 +24,9 @@ def test_verified_sign_in_and_revocation(signed, monkeypatch, tmp_path, storage)
     provider = Cognito(verifier=verifier, domain="auth.example.test", identity_provider="Google")
     grants = {}
 
-    def retain(identity, subject, credentials):
-        assert subject.subject == identity.subject
-        grants["reference"] = credentials
-        return "reference"
+    def retain(reference, evidence, subject, credentials):
+        assert subject.subject == evidence.identity.subject == evidence.access.subject
+        grants[reference] = credentials
 
     login = Login(
         name="recipient",
@@ -36,8 +35,8 @@ def test_verified_sign_in_and_revocation(signed, monkeypatch, tmp_path, storage)
         transactions=first,
         lifetime=120,
         scopes=("openid", "email"),
-        resolve=lambda verified: Subject(verified.issuer, verified.subject),
-        credential_handler=retain,
+        resolve=lambda verified: Subject(verified.identity.issuer, verified.identity.subject),
+        credential_handler=CredentialHandler(mode="renewable", save=retain, discard=grants.pop),
     )
     if storage == "server":
         sessions = Sessions(store=first, lifetime=900, authorize=lambda row: row.grant_reference in grants)
@@ -61,7 +60,7 @@ def test_verified_sign_in_and_revocation(signed, monkeypatch, tmp_path, storage)
             login,
             credential_handler=None,
             resolve=lambda verified: SessionProfile(
-                Subject(verified.issuer, verified.subject),
+                Subject(verified.identity.issuer, verified.identity.subject),
                 context=profile_data,
                 valid_until=deadline,
             ),
@@ -103,15 +102,20 @@ def test_verified_sign_in_and_revocation(signed, monkeypatch, tmp_path, storage)
         assert record.context == profile_data
         assert record.expires_at == record.valid_until == deadline
         return
-    assert grants["reference"].refresh_token == "private"
     worker = replace(sessions, store=other)
     record = worker.load(handle)
-    assert record.identity.subject == "person" and record.grant_reference == "reference"
+    assert record.identity.subject == "person" and record.grant_reference in grants
+    assert grants[record.grant_reference].refresh_token == "private"
+    assert record.grant_reference not in (token, access, "private", handle)
     assert "private" not in repr(record)
     renewed = worker.renew(handle)
+    first.retire_expired_and_discard(grants.pop)
+    assert worker.load(renewed).grant_reference in grants
     with pytest.raises(InvalidCredentials):
         sessions.load(handle)
     sessions.logout(renewed)
+    other.retire_expired_and_discard(grants.pop)
+    assert not grants
     with pytest.raises(InvalidCredentials):
         worker.load(renewed)
 

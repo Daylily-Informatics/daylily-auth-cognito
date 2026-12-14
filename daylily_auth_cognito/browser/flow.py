@@ -6,14 +6,13 @@ import base64
 import hashlib
 import secrets
 import time
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Protocol
 from urllib.parse import unquote, urlsplit
 
-from ..errors import AccessDenied, AuthError, InvalidCredentials, Unavailable
-from ..runtime import VerifiedIdentity
-from ..sessions import SessionContext, SessionProfile, Subject, _store_call
+from ..errors import InvalidCredentials
+from ..sessions import _store_call
+from .credentials import AcceptedIdentity, CredentialHandler, FetchUserInfo, Resolver, _accept
 from .google import Google
 from .oauth import Cognito, _https_url
 
@@ -23,7 +22,9 @@ class Transaction:
     flow: str
     provider: tuple[str, ...]
     callback_url: str
-    renewable: bool
+    credential_mode: str
+    userinfo: bool
+    scopes: tuple[str, ...]
     verifier: str = field(repr=False)
     nonce: str = field(repr=False)
     return_path: str
@@ -41,27 +42,15 @@ class TransactionStore(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class Credentials:
-    provider: tuple[str, ...]
-    access_token: str = field(repr=False)
-    refresh_token: str = field(repr=False)
-    expires_in: int
-
-
-@dataclass(frozen=True, slots=True)
 class PendingLogin:
     url: str = field(repr=False)
     state: str = field(repr=False)
     binding: str = field(repr=False)
 
 
-@dataclass(frozen=True, slots=True)
-class CompletedLogin:
-    subject: Subject
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CompletedLogin(AcceptedIdentity):
     return_path: str
-    grant_reference: str | None = field(repr=False)
-    context: SessionContext = field(default_factory=dict, repr=False, hash=False)
-    valid_until: int | None = None
 
 
 def _transaction_key(state: str, binding: str) -> str:
@@ -95,11 +84,13 @@ class Login:
     transactions: TransactionStore
     lifetime: int
     scopes: tuple[str, ...]
-    resolve: Callable[[VerifiedIdentity], Subject | SessionProfile] = field(repr=False)
-    credential_handler: Callable[[VerifiedIdentity, Subject, Credentials], str] | None = field(
-        default=None,
-        repr=False,
-    )
+    resolve: Resolver = field(repr=False)
+    credential_handler: CredentialHandler | None = field(default=None, repr=False)
+    fetch_userinfo: FetchUserInfo | None = field(default=None, repr=False)
+
+    @property
+    def _mode(self) -> str:
+        return "none" if self.credential_handler is None else self.credential_handler.mode
 
     def __post_init__(self) -> None:
         _https_url(self.callback_url)
@@ -107,8 +98,16 @@ class Login:
             raise ValueError("Set a flow name and a positive login lifetime in seconds")
         if not isinstance(self.scopes, tuple) or "openid" not in self.scopes:
             raise ValueError("Specify a tuple of scopes including openid")
+        if self.credential_handler is not None and not isinstance(self.credential_handler, CredentialHandler):
+            raise TypeError("Supply an explicit CredentialHandler")
+        if self.fetch_userinfo is not None and not callable(self.fetch_userinfo):
+            raise TypeError("Supply a UserInfo callback")
 
-    def start(self, *, return_path: str) -> PendingLogin:
+    def start(self, *, return_path: str, login_hint: str | None = None) -> PendingLogin:
+        if login_hint is not None and (
+            not isinstance(login_hint, str) or not login_hint.strip() or not login_hint.isprintable()
+        ):
+            raise ValueError("Supply a nonempty printable login hint")
         state, binding = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         verifier, nonce = secrets.token_urlsafe(48), secrets.token_urlsafe(32)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
@@ -116,7 +115,9 @@ class Login:
             self.name,
             self.provider.binding,
             self.callback_url,
-            self.credential_handler is not None,
+            self._mode,
+            self.fetch_userinfo is not None,
+            self.scopes,
             verifier,
             nonce,
             _local(return_path),
@@ -124,6 +125,7 @@ class Login:
         )
         url = self.provider._authorize(
             {
+                **({"login_hint": login_hint} if login_hint is not None else {}),
                 "client_id": self.provider.client_id,
                 "redirect_uri": self.callback_url,
                 "response_type": "code",
@@ -133,7 +135,7 @@ class Login:
                 "code_challenge": challenge.rstrip(b"=").decode("ascii"),
                 "code_challenge_method": "S256",
             },
-            renewable=txn.renewable,
+            renewable=txn.credential_mode == "renewable",
         )
         _store_call(self.transactions.put, _transaction_key(state, binding), txn)
         return PendingLogin(url, state, binding)
@@ -147,7 +149,9 @@ class Login:
             or txn.flow != self.name
             or txn.provider != self.provider.binding
             or txn.callback_url != self.callback_url
-            or txn.renewable != (self.credential_handler is not None)
+            or txn.credential_mode != self._mode
+            or txn.userinfo != (self.fetch_userinfo is not None)
+            or txn.scopes != self.scopes
         ):
             raise InvalidCredentials("Invalid, expired or consumed login transaction")
         tokens = self.provider._redeem(
@@ -162,54 +166,23 @@ class Login:
         raw_id, access = tokens.get("id_token"), tokens.get("access_token")
         if not isinstance(raw_id, str) or not raw_id or not isinstance(access, str) or not access:
             raise InvalidCredentials("Missing token pair")
-        identity = self.provider._verify(raw_id, access)
-        if identity.claims.get("nonce") != txn.nonce:
+        received_at = int(time.time())
+        evidence = self.provider._verify(raw_id, access)
+        if evidence.identity.claims.get("nonce") != txn.nonce:
             raise InvalidCredentials("Login nonce mismatch")
         accepted = _accept(
-            identity,
+            evidence,
             tokens,
             self.provider.binding,
             self.resolve,
             self.credential_handler,
+            self.fetch_userinfo,
+            received_at,
         )
         return CompletedLogin(
-            accepted.subject, txn.return_path, accepted.grant_reference, accepted.context, accepted.valid_until
+            subject=accepted.subject,
+            return_path=txn.return_path,
+            context=accepted.context,
+            valid_until=accepted.valid_until,
+            _grant=accepted._grant,
         )
-
-
-@dataclass(frozen=True, slots=True)
-class AcceptedIdentity:
-    subject: Subject
-    grant_reference: str | None = field(repr=False)
-    context: SessionContext = field(default_factory=dict, repr=False, hash=False)
-    valid_until: int | None = None
-
-
-def _accept(
-    identity: VerifiedIdentity,
-    tokens: dict,
-    provider: tuple[str, ...],
-    resolve: Callable[[VerifiedIdentity], Subject | SessionProfile],
-    credential_handler: Callable[[VerifiedIdentity, Subject, Credentials], str] | None,
-) -> AcceptedIdentity:
-    access, raw_id = tokens["access_token"], tokens["id_token"]
-    resolved = resolve(identity)
-    profile = resolved if isinstance(resolved, SessionProfile) else SessionProfile(resolved)
-    subject = profile.subject
-    if not isinstance(subject, Subject):
-        raise AccessDenied("No local subject")
-    reference = None
-    if credential_handler is not None:
-        refresh, lifetime = tokens.get("refresh_token"), tokens.get("expires_in")
-        if not isinstance(refresh, str) or not refresh or type(lifetime) is not int or lifetime <= 0:
-            raise InvalidCredentials("Missing renewable credentials")
-        credentials = Credentials(provider, access, refresh, lifetime)
-        try:
-            reference = credential_handler(identity, subject, credentials)
-        except AuthError:
-            raise
-        except Exception:
-            raise Unavailable("Credential storage unavailable") from None
-        if not isinstance(reference, str) or not reference.strip() or reference in (access, raw_id, refresh):
-            raise Unavailable("Credential handler must return an opaque grant reference")
-    return AcceptedIdentity(subject, reference, profile.context, profile.valid_until)

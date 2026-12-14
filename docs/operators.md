@@ -64,11 +64,15 @@ def complete_recovery(admin, email, code, new_password):
 
 Supply `app_client_id` and, for a confidential client, `app_client_secret` on the admin client. Recovery uses `SecretHash` for both operations. Password authentication and new-password challenge responses use `SECRET_HASH`. For `PasswordFlow` supply a resolver and, only if needed, a registered credential handler. A challenge is pending authentication. Do not treat it as a principal.
 
+`PasswordFlow.resolve` takes `VerifiedLogin`. When the result is an `AcceptedIdentity`, call `browser.establish_login(request, response, result)`. For a later `change_password` operation, use [access-only retention](browser.md#provider-credentials). Load the current server session, use its private grant reference to retrieve the unexpired access token for that subject, and pass it to `change_password`. Require fresh sign-in when that grant expires.
+
+Cognito’s [UserInfo endpoint](https://docs.aws.amazon.com/cognito/latest/developerguide/userinfo-endpoint.html) requires a token-endpoint access token with `openid`. Use the hosted authorization-code flow for that lookup. Pool API password authentication has no `fetch_userinfo` option.
+
 ## CLI Core 3
 
-The CLI extra pins [cli-core-yo 3.0.2](https://github.com/Daylily-Informatics/cli-core-yo/blob/3.0.2/docs/migration-v3.md). If your service also pins CLI Core directly, use `cli-core-yo==3.0.2` in the same environment.
+The CLI extra pins [cli-core-yo 3.0.3](https://github.com/Daylily-Informatics/cli-core-yo/blob/3.0.3/docs/migration-v3.md). If your service also pins CLI Core directly, use `cli-core-yo==3.0.3` in the same environment.
 
-`daycog` uses the per-invocation settings, public command registry and explicit write policies. The entry point returns the runner status. Use global `--json` before the command. Consume one document and respect the command status. A provider error during `status` returns a failure even if it emitted a document. Mutations have no preview handler. CLI Core rejects unsupported `--dry-run` requests before dispatch.
+`daycog` uses the per-invocation settings, public command registry and explicit write policies. The entry point returns the runner status. Use global `--json` before the command. Consume one document and respect the command status. A CLI Core parent wrapping `daycog` must parse the successful child result and call `ccyo_out.emit_json` exactly once in the parent invocation. Forwarding raw stdout bypasses its JSON tracking. A provider error during `status` returns a failure even if it emitted a document. Mutations have no preview handler. CLI Core rejects unsupported `--dry-run` requests before dispatch.
 
 ## Select configuration
 

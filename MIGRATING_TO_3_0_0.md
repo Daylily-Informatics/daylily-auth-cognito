@@ -1,5 +1,7 @@
 # Migrate to daylily-auth-cognito 3.2.0
 
+> Historical guide for the 3.x releases. For current resolver, credential and storage contracts, follow [Migrate to 4.0.0](MIGRATING_TO_4_0_0.md).
+
 ## From 3.1.x
 
 The 3.2 reader accepts 3.1 cookies when the key, scope and lifetimes are unchanged. Existing constructors issue identity-only cookies until you opt in. First upgrade every reader. Older workers reject cookies containing application context or a deadline. For a custom server store, persist and restore `Session.context` and `Session.valid_until` on both creation and rotation.
@@ -10,7 +12,7 @@ The 3.2 reader accepts 3.1 cookies when the key, scope and lifetimes are unchang
 
 ## From 3.1.0
 
-The current CLI extra requires [cli-core-yo 3.0.2](https://github.com/Daylily-Informatics/cli-core-yo/blob/3.0.2/docs/migration-v3.md). If you pin both packages, update them together and regenerate the application lockfile. Existing 3.1.0 sessions and command registrations require no migration.
+The 3.2.0 CLI extra requires [cli-core-yo 3.0.2](https://github.com/Daylily-Informatics/cli-core-yo/blob/3.0.2/docs/migration-v3.md). If you pin both packages, update them together and regenerate the application lockfile. Existing 3.1.0 sessions and command registrations require no migration.
 
 ## From 3.0.0
 

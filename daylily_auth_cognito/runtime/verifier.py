@@ -12,6 +12,7 @@ from typing import Any
 from jose import jwt
 from jose.exceptions import JOSEError
 
+from .._context import SessionContext, _copy_value, _field_name
 from ..errors import AccessDenied, InvalidCredentials
 from .jwks import JWKSCache, issuer_keys
 
@@ -36,6 +37,28 @@ class VerifiedAccess:
 
 
 @dataclass(frozen=True, slots=True)
+class VerifiedLogin:
+    """Separate sources for a single sign-in. Direct Google access tokens are opaque."""
+
+    identity: VerifiedIdentity
+    access: VerifiedAccess | None
+    userinfo: Mapping[str, Any] | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        identity, access = self.identity, self.access
+        if access is not None and (
+            identity.issuer != access.issuer
+            or identity.client_id != access.client_id
+            or identity.subject != access.subject
+        ):
+            raise InvalidCredentials("Login tokens must describe the same issuer, client and subject")
+        if self.userinfo is not None:
+            if not isinstance(self.userinfo, Mapping) or self.userinfo.get("sub") != identity.subject:
+                raise InvalidCredentials("UserInfo subject mismatch")
+            object.__setattr__(self, "userinfo", _freeze(self.userinfo))
+
+
+@dataclass(frozen=True, slots=True)
 class VerifiedMachine:
     issuer: str
     client_id: str
@@ -45,11 +68,24 @@ class VerifiedMachine:
 
 
 def _freeze(value: Any) -> Any:
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         return MappingProxyType({k: _freeze(v) for k, v in value.items()})
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return tuple(map(_freeze, value))
-    return value
+    if value is None or type(value) in (str, bool, int, float):
+        return value
+    raise InvalidCredentials("Invalid claim value")
+
+
+def project_claims(claims: Mapping[str, Any], *, fields: set[str] | frozenset[str]) -> SessionContext:
+    """Copy selected required claims into detached JSON values without combining sources."""
+    if not isinstance(fields, (set, frozenset)) or not fields:
+        raise ValueError("Select a nonempty set of required claim names")
+    for name in fields:
+        _field_name(name)
+        if name not in claims:
+            raise InvalidCredentials("Required claim is missing")
+    return {name: _copy_value(claims[name], frozen=True) for name in sorted(fields)}
 
 
 def _decode(
@@ -141,6 +177,15 @@ class CognitoVerifier:
             claims["exp"],
             _scopes(claims, required_scopes),
             claims,
+        )
+
+    def verify_login(
+        self, id_token: str, access_token: str, *, required_scopes: frozenset[str]
+    ) -> VerifiedLogin:
+        """Verify both token purposes and bind their evidence to one principal."""
+        return VerifiedLogin(
+            self.verify_id(id_token, access_token=access_token),
+            self.verify_access(access_token, required_scopes=required_scopes),
         )
 
     def verify_machine(self, token: str, *, required_scopes: frozenset[str]) -> VerifiedMachine:

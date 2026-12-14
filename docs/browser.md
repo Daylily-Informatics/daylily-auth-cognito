@@ -12,7 +12,7 @@ The `sessions` module has no provider, database or web framework dependency. Cho
 | On explicit renewal | Atomically replace the handle and restart its lifetime | Reissue up to the original absolute deadline. Earlier copies keep their expiry. |
 | On logout or replacing a session | Revoke the prior handle across workers | Clear or replace this browser’s cookie. Other copies can remain valid. |
 | On authorization denial | Delete the stored record | Reject the request. A retained copy can work again if the policy later allows it. |
-| Renewable provider credentials | Server-side handler returns an opaque grant reference | Unsupported. Use server-side sessions for these flows. |
+| Retained access or renewable credentials | Server-side handler saves credentials under a library-issued private reference | Unsupported. Use server-side sessions for these flows. |
 
 Choose server-side storage for confidential data, large profiles or immediate revocation of a particular session. Signing works for a compact, readable snapshot when the service can tolerate earlier copies remaining in circulation. Both modes require the service to check current authorization. See [Django’s discussion of cookie-based sessions](https://docs.djangoproject.com/en/5.2/topics/http/sessions/#using-cookie-based-sessions).
 
@@ -85,7 +85,7 @@ def staff_profile(account):
     )
 ```
 
-Return this profile from the `Login` or `PasswordFlow` resolver after resolving the verified identity to the local account. A plain `Subject` still works. `Browser.finish` passes the result through. A caller managing the final response itself receives the subject, context, deadline and any server-side grant reference on `CompletedLogin` or `AcceptedIdentity`. For a broker, build the same profile after redemption.
+Return this profile from the `Login` or `PasswordFlow` resolver after resolving the verified identity to the local account. A plain `Subject` still works. `Browser.finish` passes the result through. A caller handling the final response uses `Browser.establish_login(request, response, result)` for a `CompletedLogin` or `AcceptedIdentity`. For a broker, build the same profile after redemption.
 
 ```python
 def establish_staff(web, request, response, verified_account):
@@ -157,48 +157,102 @@ def make_login(settings, transactions, resolve_user):
 1. `Browser.start` creates fresh state, a separate browser binding, nonce and [S256 PKCE verifier](https://docs.aws.amazon.com/cognito/latest/developerguide/using-pkce-in-authorization-code.html). The verifier, provider and local return path stay in the transaction store. A per-attempt cookie allows parallel tabs.
 2. `Browser.finish` requires the callback origin and path, state and browser binding. The store atomically consumes the transaction before code redemption. A missing, expired, mismatched or already used transaction cannot create a session. Start a fresh login after failure.
 3. The provider verifies identity and nonce. Cognito also verifies the paired access token and matching subject. Direct Google uses the signed Google ID token and checks the access-token hash when present.
-4. `resolve_user(verified)` must return an application `Subject` or `SessionProfile`, or raise `AccessDenied`. Check application-specific provider eligibility, email verification, account status and linking policy here.
+4. An optional UserInfo callback runs before resolution. `resolve_user(evidence)` receives a `VerifiedLogin` with separate `identity`, `access` and `userinfo` properties. It must return an application `Subject` or `SessionProfile`, or raise `AccessDenied`. Check application-specific provider eligibility, email verification, account status and linking policy here.
 5. The web adapter replaces the browser cookie using the selected backend and redirects to the saved local path. Server-side sessions also revoke the former handle.
 
-## Provider credential renewal
+## Authorization parameters
 
-For either backend, a direct login uses the same one-use server-side transaction store. This store is separate from session storage. A signed-cookie broker consumer can omit both local stores when its broker redeems the handoff. Session renewal never refreshes provider credentials.
+Set `prompt="login"` on the `Cognito` provider for a flow that requests fresh managed sign-in. Other supported single values are `none`, `select_account` and `consent`. Provider support varies. Pass a per-attempt hint with `browser.start(flow, return_path="/account", login_hint=account_name)`. It appears in the redirect URL. Keep secrets out of it. Cognito does not forward hints to federated Google. Check the verified subject, `auth_time` and eligibility independently.
 
-Use `Sessions(store=...)` for a flow with a `credential_handler`. The signed-cookie adapter rejects this configuration at both login entry points, before issuing or consuming a transaction. Its `create` method also rejects `grant_reference`.
+Set `CognitoVerifier(resource="https://api.example.org/reports", ...)` for an audience-bound flow. The Cognito provider sends that exact HTTPS URL and the verifier requires the same access audience. Leave it unset for tokens without `aud`. The application cannot override state, nonce, client, PKCE or callback through a parameter map. See the [Cognito authorization endpoint](https://docs.aws.amazon.com/cognito/latest/developerguide/authorization-endpoint.html).
+
+## Provider credentials
+
+Every direct login needs a one-use transaction store. Choose which credential operations the flow needs at startup. A request cannot turn a profile-only login into a retained grant. Omit both callbacks for a login that only needs verified evidence.
+
+| Need | Configuration | Session backend |
+| --- | --- | --- |
+| A single profile lookup | `Login(fetch_userinfo=...)` | Either |
+| Keep a provider access token until it expires | `CredentialHandler(mode="access", ...)` | Server only |
+| Keep access and refresh credentials | `CredentialHandler(mode="renewable", ...)` | Server only |
+
+### UserInfo before resolution
+
+The service supplies a synchronous HTTPS client for the configured provider’s [UserInfo endpoint](https://docs.aws.amazon.com/cognito/latest/developerguide/userinfo-endpoint.html). For Cognito request `openid` and the profile scopes you require. Pass the access token to the trusted endpoint only. The profile client must raise on failure and return a JSON mapping on success.
 
 ```python
 from dataclasses import replace
 
 
-def renewable_flow(base, vault):
-    def retain(identity, subject, credentials):
-        return vault.store_encrypted(
-            owner=subject,
-            provider=credentials.provider,
-            access_token=credentials.access_token,
-            refresh_token=credentials.refresh_token,
-            expires_in=credentials.expires_in,
-        )
+def with_profile(base, provider_client):
+    def fetch(credentials):
+        return provider_client.userinfo(access_token=credentials.access_token)
 
-    return replace(
-        base, name="recipient", callback_url="https://reports.example.org/recipient", credential_handler=retain
-    )
+    return replace(base, fetch_userinfo=fetch)
 ```
 
-Register the handler on the trusted flow at startup. The application supplies the vault, binds the grant to the accepted subject, protects the credentials at rest and returns an opaque identifier. The handler runs after verification and local resolution. Required credentials or storage missing means no session. Keep the grant lifetime independent of session renewal. The service owns cleanup of orphaned grants if session creation fails after storage, as well as refresh, rotation and revocation.
+The callback gets `AccessCredentials` only after provider verification and the login nonce check. Returning a missing or different `sub` fails the login before `resolve`, as required by [OpenID Connect](https://openid.net/specs/openid-connect-core-1_0.html#UserInfoResponse). Read `evidence.userinfo` in your resolver. No token is passed to the resolver or saved by this lookup. The lookup can be combined with a separate handler.
+
+### Retaining credentials
+
+```python
+from dataclasses import replace
+from daylily_auth_cognito.browser import CredentialHandler, RenewableCredentials
+
+
+def with_grant(base, vault, *, mode):
+    def save(reference, evidence, subject, credentials):
+        vault.insert_encrypted(
+            reference=reference,
+            owner=subject,
+            provider=credentials.provider,
+            provider_subject=evidence.identity.subject,
+            access_token=credentials.access_token,
+            access_expires_at=credentials.expires_at,
+            refresh_token=credentials.refresh_token if isinstance(credentials, RenewableCredentials) else None,
+        )
+
+    handler = CredentialHandler(mode=mode, save=save, discard=vault.discard_if_present)
+    return replace(base, credential_handler=handler)
+```
+
+Use a distinct trusted flow and callback for each policy. The vault is application code. Its synchronous `save` inserts under the supplied reference and raises on failure. Its `discard` removes the private grant idempotently, including after a partial save. Application auth errors propagate. Unexpected provider callback or vault failures raise `Unavailable`.
+
+An access-only flow passes `AccessCredentials` even if the provider issued a refresh token. `expires_at` is an absolute Unix timestamp based on the positive provider lifetime and bounded by verified access expiry when available. The session and renewal share that upper bound. A renewable flow requires a refresh token and passes `RenewableCredentials`. Direct Google requests offline consent only for renewable flows. The service owns refresh, lifetime, rotation and provider revocation. Session renewal never refreshes provider credentials.
+
+`Browser.start` and `Browser.finish` reject either retention mode on signed cookies. `Browser.establish_login` rejects a pending grant on that backend before saving it. Never put credentials or grant references into context.
+
+### Session and grant ownership
+
+```mermaid
+flowchart TD
+    A[Resolve account] --> B[Stage private grant if configured]
+    B --> C[Authorize new session and prepare cookie]
+    C --> D[Commit insert or atomic replacement]
+    D --> E[Send cookie]
+    B -->|Save failed| F[Discard new grant]
+    C -->|Rejected| F
+    D -->|Rolled back| F
+    D -->|Previous record retired| G[Store queues previous grant cleanup]
+```
+
+`Login.finish` and a successful `PasswordFlow` return an in-process result. No grant is persisted until `Browser.establish_login` or the low-level [result.issue writer](../MIGRATING_TO_4_0_0.md#3-choose-a-credential-lifetime) runs. `Browser.finish` handles both steps. A result holding credentials permits one issuance attempt. Dropping it before issuance writes nothing.
+
+A failed save, invalid context, denied authorization, cookie preparation failure or failed store transaction leaves the previous session untouched and calls `discard` for a staged reference. An already expired deadline can fail before save. After commit the session store owns the grant. A failed cleanup surfaces as an error. A crash, ambiguous remote commit or lost HTTP response cannot be rolled back by the web adapter. Use bounded vault lifetimes and service-owned reconciliation. For manual references supplied to `Browser.establish`, the caller owns failed-issuance cleanup.
 
 ## Store and cookie contract
 
 | Operation | Required behavior |
 | --- | --- |
-| `TransactionStore.put / take` | Persist a private record with expiry. Consume once atomically, including across workers. |
+| `TransactionStore.put / take` | Persist the full transaction with expiry. Restore `provider` and `scopes` as tuples. Consume once atomically across workers. |
 | `SessionStore.create / get` | Store the entire record, including context and deadline, by the supplied digest in a service-specific namespace. Return a `Session` or `None`. Raise on unavailability. |
-| `SessionStore.rotate` | Replace a live key in one atomic operation. Return false if the former key is no longer live. |
-| `SessionStore.delete` | Invalidate across workers. An absent key is already invalid. |
+| `SessionStore.replace` | After fresh authentication, atomically insert the new session and retire the presented key if present. Failure leaves the previous session intact. |
+| `SessionStore.rotate` | On renewal or context change, rotate a live key atomically with its existing grant. Return false if the former key is no longer live. |
+| `SessionStore.delete` | Invalidate across workers. An absent key is already invalid. Retire grants on logout, replacement, denial and expiry. |
 
-See the [SQLite implementation](examples/stores.py) for single-host applications. Protect the stores you use, expire abandoned records and share them across workers. Never put a PKCE verifier or raw provider credentials in the browser. A service must supply `authorize(session)`. It runs at creation and on lookup, including before renewal. Return exactly `True` for current authorization. Invalid or expired cookies raise `InvalidCredentials` (401), a denied session raises `AccessDenied` (403) and an unavailable dependency raises `Unavailable` (503). Each service checks the caller’s right to each resource separately.
+See the [SQLite implementation](examples/stores.py) for single-host applications. Its delete trigger queues private references in the same transaction. Call `store.retire_expired_and_discard(handler.discard)` from application maintenance. The queue retains failed discards. Use a vault namespace shared by the sessions in that store. Protect the stores you use, expire abandoned records and share them across workers. Never put a PKCE verifier or raw provider credentials in the browser. A service must supply `authorize(session)`. It runs at creation and on lookup, including before renewal. Return exactly `True` for current authorization. Invalid or expired cookies raise `InvalidCredentials` (401), a denied session raises `AccessDenied` (403) and an unavailable dependency raises `Unavailable` (503). Each service checks the caller’s right to each resource separately.
 
-Use a unique `__Host-` cookie name. The web adapter sets Secure, HttpOnly, SameSite=Lax and path `/`, with no Domain. Serve over HTTPS. Protect state-changing endpoints, including logout and renewal, using application CSRF protection. Use `Browser.renew` and `Browser.logout` for both modes. A local logout does not revoke credentials or end provider SSO.
+Use a unique `__Host-` cookie name. The web adapter sets Secure, HttpOnly, SameSite=Lax and path `/`, with no Domain. Serve over HTTPS. Protect state-changing endpoints, including logout and renewal, using application CSRF protection. Use `Browser.renew` and `Browser.logout` for both modes. Local logout ends the stored session and retires its private reference. Provider token revocation and SSO sign-out are separate operations.
 
 Outside FastAPI, call `create` to issue a value and `load` to recover a `Session`. Use `create_cookie(subject, context=..., valid_until=...)`, `replace_context(value, context=...)` or `renew_cookie(value)` for a pair of cookie value and remaining Max-Age in seconds. Clear the cookie on logout. Only the server-side backend exposes `logout(value)`, which must also be called to delete the stored record.
 

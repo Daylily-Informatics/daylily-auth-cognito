@@ -10,7 +10,6 @@ import base64
 import hashlib
 import hmac
 import json
-import math
 import secrets
 import time
 from abc import ABC, abstractmethod
@@ -19,6 +18,9 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from typing import ClassVar, Protocol
 
+from ._context import ContextValue as ContextValue
+from ._context import SessionContext as SessionContext
+from ._context import _copy_value, _field_name
 from .errors import AccessDenied, AuthError, InvalidCredentials, Unavailable
 
 
@@ -32,10 +34,6 @@ class Subject:
     def __post_init__(self) -> None:
         if not all(isinstance(value, str) and value.strip() for value in (self.issuer, self.subject)):
             raise ValueError("An issuer and stable subject are required")
-
-
-type ContextValue = str | int | float | bool | None | list[ContextValue] | dict[str, ContextValue]
-type SessionContext = dict[str, ContextValue]
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,7 +56,7 @@ class Session:
 
 
 class SessionStore(Protocol):
-    """Store the full record, including context and valid_until. Never recreate deleted sessions."""
+    """Store the full session. Retire its private grant on deletion, replacement or expiry."""
 
     def create(self, key: str, record: Session) -> None:
         """Insert a new record with expiry. Raise on failure."""
@@ -68,8 +66,12 @@ class SessionStore(Protocol):
         """Return the current record or None if absent."""
         ...
 
+    def replace(self, old_key: str, new_key: str, record: Session) -> None:
+        """Fresh authentication. Atomically insert and retire the prior key if present. Roll back on failure."""
+        ...
+
     def rotate(self, old_key: str, new_key: str, record: Session) -> bool:
-        """Atomically replace a live old key. Return False if revoked, expired or already rotated."""
+        """Keep the same grant. Require a live old key. Return False if revoked, expired or already rotated."""
         ...
 
     def delete(self, key: str) -> None:
@@ -90,73 +92,6 @@ def _store_call[T](operation: Callable[..., T], *args: object) -> T:
         raise
     except Exception:
         raise Unavailable("Session store unavailable") from None
-
-
-# The application chooses its public projection. Also reject common credential
-# fields inside nested objects, including SDK spellings such as AccessToken.
-_PRIVATE_NAMES = frozenset(
-    {
-        "authorization",
-        "credentials",
-        "credential",
-        "tokens",
-        "token",
-        "bearer",
-        "grantreference",
-        "codeverifier",
-        "pkceverifier",
-        "authorizationcode",
-        "oauthcode",
-        "cognitochallengesession",
-        "challengesession",
-        "secret",
-        "apikey",
-        "secretaccesskey",
-        "sessionsecretkey",
-        "signingkey",
-        "privatekey",
-        "clientassertion",
-        "cookiesecret",
-    }
-)
-_PRIVATE_SUFFIXES = (
-    "accesstoken",
-    "refreshtoken",
-    "idtoken",
-    "sessiontoken",
-    "bearertoken",
-    "clientsecret",
-    "password",
-    "passwordhash",
-    "grantreference",
-    "challengesession",
-    "codeverifier",
-    "privatekey",
-    "secretaccesskey",
-    "apikey",
-)
-
-
-def _field_name(name: str) -> None:
-    if not isinstance(name, str) or not name.strip():
-        raise ValueError("Session context requires nonempty string keys")
-    normalized = "".join(ch for ch in name.casefold() if ch.isalnum())
-    if normalized in _PRIVATE_NAMES or normalized.endswith(_PRIVATE_SUFFIXES):
-        raise ValueError("Credentials and private grant references do not belong in session context")
-
-
-def _copy_value(value: ContextValue) -> ContextValue:
-    if isinstance(value, dict):
-        result = {}
-        for key, item in value.items():
-            _field_name(key)
-            result[key] = _copy_value(item)
-        return result
-    if isinstance(value, list):
-        return [_copy_value(item) for item in value]
-    if value is None or type(value) in (bool, str, int) or (type(value) is float and math.isfinite(value)):
-        return value
-    raise ValueError("Session context requires finite JSON values")
 
 
 def _deadline(expiry: int, valid_until: int | None) -> int:
@@ -209,14 +144,28 @@ class _SessionPolicy(ABC):
         """Authenticate the session and check current application authorization."""
 
     @abstractmethod
-    def _write(self, record: Session, previous: str | None) -> str:
-        """Issue a new cookie value, replacing a stored session when applicable."""
+    def _value(self, record: Session) -> str:
+        """Construct the value without changing any existing session."""
 
-    def _issue(self, record: Session, previous: str | None = None) -> tuple[str, int]:
+    def _persist(self, record: Session, handle: str, previous: str | None, *, fresh: bool) -> None:
+        """Only the server-side backend has a record to persist."""
+
+    def _issue(
+        self,
+        record: Session,
+        previous: str | None = None,
+        *,
+        fresh: bool = False,
+        prepare_cookie: Callable[[str, int], None] | None = None,
+    ) -> tuple[str, int]:
         remaining = record.expires_at - int(time.time())
         if remaining <= 0:
             raise InvalidCredentials("Session missing or expired")
-        return self._write(record, previous), remaining
+        handle = self._value(record)
+        if prepare_cookie is not None:
+            prepare_cookie(handle, remaining)
+        self._persist(record, handle, previous, fresh=fresh)
+        return handle, remaining
 
     def create_cookie(
         self,
@@ -225,10 +174,14 @@ class _SessionPolicy(ABC):
         grant_reference: str | None = None,
         context: SessionContext | None = None,
         valid_until: int | None = None,
+        replace_handle: str | None = None,
+        prepare_cookie: Callable[[str, int], None] | None = None,
     ) -> tuple[str, int]:
-        """Issue a session and its effective cookie Max-Age. valid_until caps all future renewals."""
+        """Issue after fresh authentication. Stage any cookie before committing the server-side replacement."""
         if not isinstance(identity, Subject):
             raise TypeError("Resolve a verified identity to a Subject first")
+        if replace_handle is not None and not self._supports_grants:
+            raise ValueError("Replacing a stored handle requires server-side sessions")
         if grant_reference is not None:
             if not self._supports_grants:
                 raise ValueError("Grant references require server-side sessions")
@@ -241,7 +194,7 @@ class _SessionPolicy(ABC):
         data = {} if context is None else self._context(context)
         record = Session(identity, now, expiry, grant_reference, data, valid_until)
         self._authorize(record)
-        return self._issue(record)
+        return self._issue(record, replace_handle, fresh=True, prepare_cookie=prepare_cookie)
 
     def create(
         self,
@@ -286,21 +239,28 @@ class Sessions(_SessionPolicy):
 
     def __post_init__(self) -> None:
         _SessionPolicy.__post_init__(self)
-        if not all(callable(getattr(self.store, method, None)) for method in ("create", "get", "rotate", "delete")):
-            raise TypeError("Server-side sessions require a SessionStore")
+        methods = ("create", "get", "replace", "rotate", "delete")
+        if not all(callable(getattr(self.store, method, None)) for method in methods):
+            raise TypeError("Server-side sessions require a SessionStore with atomic replace and rotate")
 
-    def _write(self, record: Session, previous: str | None) -> str:
-        handle = secrets.token_urlsafe(32)
+    def _value(self, record: Session) -> str:
+        return secrets.token_urlsafe(32)
+
+    def _persist(self, record: Session, handle: str, previous: str | None, *, fresh: bool) -> None:
         if previous is None:
             _store_call(self.store.create, _key(handle), record)
+        elif fresh:
+            _store_call(self.store.replace, _key(previous), _key(handle), record)
         elif not _store_call(self.store.rotate, _key(previous), _key(handle), record):
             raise InvalidCredentials("Session no longer active")
-        return handle
 
     def load(self, handle: str) -> Session:
         key = _key(handle)
         record = _store_call(self.store.get, key)
-        if record is None or _deadline(record.expires_at, record.valid_until) <= time.time():
+        if record is None:
+            raise InvalidCredentials("Session missing or expired")
+        if _deadline(record.expires_at, record.valid_until) <= time.time():
+            _store_call(self.store.delete, key)
             raise InvalidCredentials("Session missing or expired")
         try:
             record = replace(record, context=self._context(record.context))
@@ -360,7 +320,7 @@ class SignedCookieSessions(_SessionPolicy):
         message = _PURPOSE + policy + body.encode("ascii")
         return _encode(hmac.digest(self.signing_key, message, "sha256"))
 
-    def _write(self, record: Session, previous: str | None) -> str:
+    def _value(self, record: Session) -> str:
         payload = {
             "iss": record.identity.issuer,
             "sub": record.identity.subject,
