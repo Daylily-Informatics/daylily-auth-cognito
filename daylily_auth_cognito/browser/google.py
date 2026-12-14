@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..errors import InvalidCredentials
-from ..runtime import VerifiedIdentity
+from ..runtime import VerifiedIdentity, VerifiedLogin
 from ..runtime.jwks import issuer_keys
 from ..runtime.verifier import _decode
 from .oauth import _exchange
@@ -37,9 +37,10 @@ class Google:
         fields["client_secret"] = self.client_secret
         return _exchange("https://oauth2.googleapis.com/token", fields)
 
-    def _verify(self, id_token: str, access_token: str) -> VerifiedIdentity:
+    def _verify(self, id_token: str, access_token: str) -> VerifiedLogin:
         keys = issuer_keys(_ISSUER, "https://www.googleapis.com/oauth2/v3/certs")
         claims = _decode(id_token, keys, audience=self.client_id, access_token=access_token)
         if "azp" in claims and claims["azp"] != self.client_id:
             raise InvalidCredentials("Wrong authorized party")
-        return VerifiedIdentity(_ISSUER, claims["sub"], self.client_id, claims["exp"], claims)
+        identity = VerifiedIdentity(_ISSUER, claims["sub"], self.client_id, claims["exp"], claims)
+        return VerifiedLogin(identity, access=None)

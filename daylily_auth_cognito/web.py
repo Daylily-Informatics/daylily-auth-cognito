@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from fastapi import HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from .browser import Login
+from .browser import AcceptedIdentity, Login
 from .errors import AccessDenied, AuthError, InvalidCredentials, Unavailable
 from .runtime import VerifiedAccess, VerifiedMachine
 from .sessions import _COOKIE_LIMIT, Session, SessionContext, Sessions, SignedCookieSessions, Subject
@@ -67,7 +67,7 @@ class Browser:
 
     def _check_login(self, login: Login) -> None:
         if isinstance(self.sessions, SignedCookieSessions) and login.credential_handler is not None:
-            raise ValueError("A renewable provider login requires server-side sessions")
+            raise ValueError("Retaining provider credentials requires server-side sessions")
 
     def _revoke_stored_session(self, request: Request) -> None:
         if isinstance(self.sessions, Sessions):
@@ -85,9 +85,9 @@ class Browser:
         response.set_cookie(name, value, max_age=seconds, path="/", secure=True, httponly=True, samesite="lax")
         response.headers["Cache-Control"] = "no-store"
 
-    def start(self, login: Login, *, return_path: str) -> RedirectResponse:
+    def start(self, login: Login, *, return_path: str, login_hint: str | None = None) -> RedirectResponse:
         self._check_login(login)
-        pending = login.start(return_path=return_path)
+        pending = login.start(return_path=return_path, login_hint=login_hint)
         response = RedirectResponse(pending.url, status_code=303)
         self._set(response, self._transaction_cookie(pending.state), pending.binding, login.lifetime)
         return response
@@ -106,15 +106,19 @@ class Browser:
         response = RedirectResponse(result.return_path, status_code=303)
         response.headers["Referrer-Policy"] = "no-referrer"
         response.delete_cookie(name, secure=True, httponly=True, samesite="lax")
-        self.establish(
-            request,
-            response,
-            result.subject,
-            grant_reference=result.grant_reference,
-            context=result.context,
-            valid_until=result.valid_until,
-        )
+        self.establish_login(request, response, result)
         return response
+
+    def establish_login(self, request: Request, response: Response, result: AcceptedIdentity) -> None:
+        """Complete a verified password or browser login with managed grant ownership."""
+        if result.requires_store and isinstance(self.sessions, SignedCookieSessions):
+            raise ValueError("Retaining provider credentials requires server-side sessions")
+        cookie = result.issue(
+            lambda reference: self._create_cookie(
+                request, result.subject, reference, result.context, result.valid_until
+            )
+        )
+        self._attach(response, cookie)
 
     def establish(
         self,
@@ -126,12 +130,34 @@ class Browser:
         context: SessionContext | None = None,
         valid_until: int | None = None,
     ) -> None:
-        """Call after the application has authenticated the broker handoff or direct login."""
-        self._revoke_stored_session(request)
-        handle, seconds = self.sessions.create_cookie(
-            identity, grant_reference=grant_reference, context=context, valid_until=valid_until
+        """Call after a trusted broker handoff. The application owns any manually supplied reference."""
+        cookie = self._create_cookie(request, identity, grant_reference, context, valid_until)
+        self._attach(response, cookie)
+
+    def _create_cookie(
+        self,
+        request: Request,
+        identity: Subject,
+        reference: str | None,
+        context: SessionContext | None,
+        deadline: int | None,
+    ) -> str:
+        staged = Response()
+        previous = request.cookies.get(self.cookie) if isinstance(self.sessions, Sessions) else None
+        self.sessions.create_cookie(
+            identity,
+            grant_reference=reference,
+            context=context,
+            valid_until=deadline,
+            replace_handle=previous or None,
+            prepare_cookie=lambda value, seconds: self._set(staged, self.cookie, value, seconds),
         )
-        self._set(response, self.cookie, handle, seconds)
+        return staged.headers["set-cookie"]
+
+    @staticmethod
+    def _attach(response: Response, cookie: str) -> None:
+        response.headers.append("set-cookie", cookie)
+        response.headers["Cache-Control"] = "no-store"
 
     def replace_context(
         self,
