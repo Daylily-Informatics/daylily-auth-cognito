@@ -62,7 +62,10 @@ class _PendingGrant:
     ):
         self._lock = Lock()
         self._pending: tuple[CredentialHandler, VerifiedLogin, Subject, AccessCredentials] | None = (
-            handler, evidence, subject, credentials
+            handler,
+            evidence,
+            subject,
+            credentials,
         )
 
     def issue[T](self, write: Callable[[str | None], T]) -> T:

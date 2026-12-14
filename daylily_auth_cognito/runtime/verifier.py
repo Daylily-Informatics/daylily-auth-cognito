@@ -179,9 +179,7 @@ class CognitoVerifier:
             claims,
         )
 
-    def verify_login(
-        self, id_token: str, access_token: str, *, required_scopes: frozenset[str]
-    ) -> VerifiedLogin:
+    def verify_login(self, id_token: str, access_token: str, *, required_scopes: frozenset[str]) -> VerifiedLogin:
         """Verify both token purposes and bind their evidence to one principal."""
         return VerifiedLogin(
             self.verify_id(id_token, access_token=access_token),
