@@ -53,8 +53,8 @@ daycog = "daylily_auth_cognito.cli.main:main"
 [project.urls]
 Homepage = "https://github.com/Daylily-Informatics/daylily-auth-cognito"
 Repository = "https://github.com/Daylily-Informatics/daylily-auth-cognito"
-Documentation = "https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.0.0/docs/README.md"
-Migration = "https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.0.0/MIGRATING_TO_4_0_0.md"
+Documentation = "https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.1.0/docs/README.md"
+Migration = "https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.1.0/MIGRATING_TO_4_0_0.md"
 
 [tool.setuptools.packages.find]
 where = ["."]

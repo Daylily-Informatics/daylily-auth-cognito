@@ -1,21 +1,21 @@
 # daylily-auth-cognito
 
-Verify Cognito tokens, run a browser login, or manage sessions from a trusted external broker. Version 4.0.0 requires Python 3.12 or later. The application decides who may act on a resource.
+Verify Cognito tokens, run a browser login, or manage sessions from a trusted external broker. Version 4.1.0 requires Python 3.12 or later. The application decides who may act on a resource.
 
-**4.0 breaks the resolver, transaction, credential handler and server store interfaces.** The 3.2 signed-cookie format stays the same. See the [migration guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.0.0/MIGRATING_TO_4_0_0.md).
+**4.0 breaks the resolver, transaction, credential handler and server store interfaces.** The 3.2 signed-cookie format stays the same. See the [migration guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.1.0/MIGRATING_TO_4_0_0.md).
 
 ## Install by capability
 
 | Requirement | Includes |
 | --- | --- |
-| `daylily-auth-cognito==4.0.0` | Token verification, browser protocols, both session backends and email policy |
-| `daylily-auth-cognito[web]==4.0.0` | FastAPI dependencies and Starlette cookie and redirect helpers |
-| `daylily-auth-cognito[admin]==4.0.0` | Cognito user, pool, password and app-client operations via boto3 |
-| `daylily-auth-cognito[cli]==4.0.0` | Administration, `daycog` and YAML configuration |
+| `daylily-auth-cognito==4.1.0` | Token verification, browser protocols, both session backends and email policy |
+| `daylily-auth-cognito[web]==4.1.0` | FastAPI dependencies and Starlette cookie and redirect helpers |
+| `daylily-auth-cognito[admin]==4.1.0` | Cognito user, pool, password and app-client operations via boto3 |
+| `daylily-auth-cognito[cli]==4.1.0` | Administration, `daycog` and YAML configuration |
 
-Combine extras in one requirement, for example `python -m pip install 'daylily-auth-cognito[web,admin]==4.0.0'`. The console script is present in all installations. It exits with an installation instruction if its CLI dependencies are missing.
+Combine extras in one requirement, for example `python -m pip install 'daylily-auth-cognito[web,admin]==4.1.0'`. The console script is present in all installations. It exits with an installation instruction if its CLI dependencies are missing.
 
-The 4.0.0 release pins [cli-core-yo 3.0.3](https://pypi.org/project/cli-core-yo/3.0.3/) in the CLI extra. Applications with a direct CLI Core constraint must use the matching version.
+The 4.1.0 release pins [cli-core-yo 3.0.3](https://pypi.org/project/cli-core-yo/3.0.3/) in the CLI extra. Applications with a direct CLI Core constraint must use the matching version.
 
 ## Verify a user access token
 
@@ -49,13 +49,13 @@ Pass exactly one backend to `Browser(sessions=..., cookie=...)`. The application
 | `Sessions(store=..., lifetime=..., authorize=...)` | The service needs immediate invalidation, atomic rotation or an opaque reference to a server-held grant. |
 | `SignedCookieSessions(signing_key=..., scope=..., lifetime=..., absolute_lifetime=..., authorize=...)` | A readable issuer and subject are acceptable. The service can tolerate previously issued copies remaining valid after local logout. No session store is required. |
 
-Either backend can keep selected profile fields, role lists and nested application data. Declare `context_fields` at startup, supply `context` at sign-in and read `session.context`. Use `replace_context` after revalidation and `valid_until` to cap renewal at an earlier grant deadline. [See examples and limits](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.0.0/docs/browser.md#application-context).
+Either backend can keep selected profile fields, role lists and nested application data. Declare `context_fields` at startup, supply `context` at sign-in and read `session.context`. Use `replace_context` after revalidation and `valid_until` to cap renewal at an earlier grant deadline. [See examples and limits](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.1.0/docs/browser.md#application-context).
 
 Signed cookies are readable and limited to 4096 bytes for the name, equals sign and value in the web adapter. Keep credentials and confidential data server-side. Check current permissions even when a signed cookie contains roles.
 
 Direct provider login still needs a one-use transaction store with either backend. A broker consumer can establish a local session after redeeming a trusted handoff.
 
-The [federated session API](docs/federation.md) in the 4.1 development line lets a broker bind individual service sessions to a browser session and end them at different scopes. It requires authoritative broker storage and an active-session decision on each protected request. The 4.0.0 release does not include this API.
+The [federated session API](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.1.0/docs/federation.md) in 4.1.0 lets a broker bind individual service sessions to a browser session and end them at different scopes. It requires authoritative broker storage and an active-session decision on each protected request.
 
 ```mermaid
 flowchart LR
@@ -72,4 +72,4 @@ flowchart LR
     C -->|Readable signed cookie| W
 ```
 
-[Browser and session guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.0.0/docs/browser.md) · [Token contracts](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.0.0/docs/verification.md) · [Admin and CLI](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.0.0/docs/operators.md) · [Examples](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.0.0/docs/README.md) · [Release notes](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.0.0/CHANGELOG.md)
+[Browser and session guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.1.0/docs/browser.md) · [Token contracts](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.1.0/docs/verification.md) · [Admin and CLI](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.1.0/docs/operators.md) · [Examples](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.1.0/docs/README.md) · [Release notes](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.1.0/CHANGELOG.md)

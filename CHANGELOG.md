@@ -1,6 +1,6 @@
 # Changelog
 
-## 4.1.0 (unreleased)
+## 4.1.0
 
 * The new `daylily_auth_cognito.federation` module provides immutable browser and service session records, proof freshness checks and scoped revocation. The [broker integration guide](docs/federation.md) describes atomic persistence and handling sign-ins that overlap logout. The existing `Sessions` and `SignedCookieSessions` interfaces stay unchanged.
 
