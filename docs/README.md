@@ -7,6 +7,7 @@
 | Choose a server-side store or signed cookies | [Backend comparison and constructors](browser.md#select-the-backend) |
 | Carry a profile, update nested fields or limit a grant | [Application context](browser.md#application-context) and [worker and browser examples](../tests/test_session_context.py) |
 | Integrate a provider, broker or credential handler | [Sessions and browser login](browser.md) |
+| Keep service sessions under a broker session and sign out selectively | [Federated sessions](federation.md) |
 | Select access-only or renewable credentials | [Provider credentials](browser.md#provider-credentials) and [failure cases](../tests/test_session_replacement.py) |
 | Project verified groups or request UserInfo | [Evidence examples](../tests/test_login_evidence.py) |
 | Provision users and clients or configure daycog | [Administrator guide](operators.md) |
