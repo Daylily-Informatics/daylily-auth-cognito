@@ -1,4 +1,4 @@
-"""Use the runtime, sessions, browser, web and admin modules explicitly."""
+"""Use the runtime, sessions, federation, browser, web and admin modules explicitly."""
 
 from .version import __version__
 

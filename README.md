@@ -55,6 +55,8 @@ Signed cookies are readable and limited to 4096 bytes for the name, equals sign 
 
 Direct provider login still needs a one-use transaction store with either backend. A broker consumer can establish a local session after redeeming a trusted handoff.
 
+The [federated session API](docs/federation.md) in the 4.1 development line lets a broker bind individual service sessions to a browser session and end them at different scopes. It requires authoritative broker storage and an active-session decision on each protected request. The 4.0.0 release does not include this API.
+
 ```mermaid
 flowchart LR
     O[Provider callback] --> V[State, PKCE and verified tokens]
