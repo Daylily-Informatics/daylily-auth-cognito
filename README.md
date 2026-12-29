@@ -4,6 +4,8 @@ Verify Cognito tokens, run a browser login, or manage sessions from a trusted ex
 
 **4.0 breaks the resolver, transaction, credential handler and server store interfaces.** The 3.2 signed-cookie format stays the same. See the [migration guide](https://github.com/Daylily-Informatics/daylily-auth-cognito/blob/4.1.0/MIGRATING_TO_4_0_0.md).
 
+Start with [Which identity reaches the application?](docs/dayhoff-guide.md) to select a verifier, distinguish local logout from broker revocation and interpret authentication errors.
+
 ## Install by capability
 
 | Requirement | Includes |
@@ -32,7 +34,7 @@ def user_api(region, pool_id, client_id):
     return authenticate
 ```
 
-Construct the verifier from trusted application settings. Use `verify_login` for paired ID and user access tokens, `verify_id` for a standalone identity and `verify_machine` for a registered machine client. A scope check is only one part of a resource decision.
+Construct the verifier from trusted application settings. Use `verify_login` for paired ID and user access tokens and `verify_id` for a standalone identity. Use `verify_machine` for a registered machine client and specify at least one required scope. A scope check is only one part of a resource decision.
 
 ## Resolve a sign-in
 
