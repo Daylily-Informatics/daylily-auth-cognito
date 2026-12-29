@@ -2,6 +2,7 @@
 
 | Task | Start here |
 | --- | --- |
+| Choose the request identity and interpret the response | [Integration paths, session ownership and HTTP outcomes](dayhoff-guide.md) |
 | Upgrade a service | [Breaking changes and replacements](../MIGRATING_TO_4_0_0.md) |
 | Verify user access, application access or identity | [Verification](verification.md) |
 | Choose a server-side store or signed cookies | [Backend comparison and constructors](browser.md#select-the-backend) |
